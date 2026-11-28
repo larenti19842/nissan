@@ -1,0 +1,338 @@
+"""
+Standard OBD-II (SAE J1979) PID definitions, frame decoders, and DTC dictionary
+tailored for Nissan Kicks 2022 MT (HR16DE 1.6L).
+"""
+
+import re
+from typing import Any
+
+
+# Mode 01 PIDs: pid_hex -> metadata + decoder
+OBD_PIDS: dict[str, dict[str, Any]] = {
+    "04": {
+        "name": "Carga del Motor",
+        "key": "engine_load",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "decode": lambda b: round(b[0] * 100 / 255, 1),
+    },
+    "05": {
+        "name": "Temp. Refrigerante",
+        "key": "coolant_temp",
+        "unit": "°C",
+        "min": -40,
+        "max": 130,
+        "decode": lambda b: b[0] - 40,
+    },
+    "06": {
+        "name": "Ajuste Combustible Corto (STFT)",
+        "key": "stft_b1",
+        "unit": "%",
+        "min": -25,
+        "max": 25,
+        "decode": lambda b: round((b[0] - 128) * 100 / 128, 1),
+    },
+    "07": {
+        "name": "Ajuste Combustible Largo (LTFT)",
+        "key": "ltft_b1",
+        "unit": "%",
+        "min": -25,
+        "max": 25,
+        "decode": lambda b: round((b[0] - 128) * 100 / 128, 1),
+    },
+    "0B": {
+        "name": "Presión Múltiple (MAP)",
+        "key": "map_kpa",
+        "unit": "kPa",
+        "min": 0,
+        "max": 255,
+        "decode": lambda b: b[0],
+    },
+    "0C": {
+        "name": "RPM Motor",
+        "key": "rpm",
+        "unit": "rpm",
+        "min": 0,
+        "max": 7500,
+        "decode": lambda b: round(((b[0] * 256) + b[1]) / 4),
+    },
+    "0D": {
+        "name": "Velocidad",
+        "key": "speed",
+        "unit": "km/h",
+        "min": 0,
+        "max": 220,
+        "decode": lambda b: b[0],
+    },
+    "0E": {
+        "name": "Avance de Encendido",
+        "key": "timing_advance",
+        "unit": "°",
+        "min": -30,
+        "max": 60,
+        "decode": lambda b: round(b[0] / 2 - 64, 1),
+    },
+    "0F": {
+        "name": "Temp. Aire Admisión (IAT)",
+        "key": "iat_temp",
+        "unit": "°C",
+        "min": -40,
+        "max": 100,
+        "decode": lambda b: b[0] - 40,
+    },
+    "10": {
+        "name": "Flujo de Aire (MAF)",
+        "key": "maf_gs",
+        "unit": "g/s",
+        "min": 0,
+        "max": 200,
+        "decode": lambda b: round(((b[0] * 256) + b[1]) / 100, 2),
+    },
+    "11": {
+        "name": "Posición Mariposa (TPS)",
+        "key": "throttle_pos",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "decode": lambda b: round(b[0] * 100 / 255, 1),
+    },
+    "1F": {
+        "name": "Tiempo desde Arranque",
+        "key": "runtime_sec",
+        "unit": "s",
+        "min": 0,
+        "max": 65535,
+        "decode": lambda b: (b[0] * 256) + b[1],
+    },
+    "2F": {
+        "name": "Nivel Combustible",
+        "key": "fuel_level",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "decode": lambda b: round(b[0] * 100 / 255, 1),
+    },
+    "33": {
+        "name": "Presión Barométrica",
+        "key": "baro_kpa",
+        "unit": "kPa",
+        "min": 50,
+        "max": 115,
+        "decode": lambda b: b[0],
+    },
+    "42": {
+        "name": "Voltaje Módulo Control (ECU)",
+        "key": "ecu_voltage",
+        "unit": "V",
+        "min": 0,
+        "max": 18,
+        "decode": lambda b: round(((b[0] * 256) + b[1]) / 1000, 2),
+    },
+    "46": {
+        "name": "Temp. Ambiente",
+        "key": "ambient_temp",
+        "unit": "°C",
+        "min": -40,
+        "max": 60,
+        "decode": lambda b: b[0] - 40,
+    },
+}
+
+
+# Common OBD-II + Nissan P/C/B/U DTC descriptions in Spanish
+DTC_DESCRIPTIONS: dict[str, str] = {
+    # Engine / Powertrain
+    "P0101": "Sensor MAF - Problema de rango/rendimiento",
+    "P0102": "Sensor MAF - Señal de entrada baja",
+    "P0113": "Sensor IAT (Temp. aire admisión) - Señal alta",
+    "P0118": "Sensor ECT (Temp. refrigerante) - Señal alta",
+    "P0128": "Termostato - Temperatura de refrigerante por debajo del rango",
+    "P0130": "Sonda Lambda (B1S1) - Mal funcionamiento del circuito",
+    "P0171": "Mezcla demasiado pobre (Banco 1)",
+    "P0172": "Mezcla demasiado rica (Banco 1)",
+    "P0300": "Fallo de encendido aleatorio/múltiple detectado (Misfire)",
+    "P0301": "Fallo de encendido en Cilindro 1",
+    "P0302": "Fallo de encendido en Cilindro 2",
+    "P0303": "Fallo de encendido en Cilindro 3",
+    "P0304": "Fallo de encendido en Cilindro 4",
+    "P0335": "Sensor de posición del cigüeñal (CKP) - Circuito",
+    "P0340": "Sensor de posición del árbol de levas (CMP) - Circuito",
+    "P0420": "Eficiencia del catalizador por debajo del umbral (Banco 1)",
+    "P0442": "Sistema EVAP - Fuga pequeña detectada",
+    "P0455": "Sistema EVAP - Fuga grande detectada",
+    "P0500": "Sensor de velocidad del vehículo (VSS)",
+    "P0505": "Sistema de control de ralentí (IAC)",
+    "P0507": "Control de ralentí - RPM más altas de lo esperado",
+    "P0603": "Error de memoria KAM del módulo ECM",
+    "P1148": "Nissan: Control de bucle cerrado (Banco 1)",
+    "P1564": "Nissan: Interruptor de control crucero ASCD",
+    "P1610": "Nissan: Modo de bloqueo NATS (Inmovilizador)",
+    "P1614": "Nissan: Cadena de comunicación llave NATS / BCM",
+    # ABS / Chassis
+    "C0031": "Sensor velocidad rueda delantera izquierda",
+    "C0034": "Sensor velocidad rueda delantera derecha",
+    "C0037": "Sensor velocidad rueda trasera izquierda",
+    "C0040": "Sensor velocidad rueda trasera derecha",
+    "C1109": "Nissan ABS: Voltaje de batería anormal",
+    "C1111": "Nissan ABS: Motor de bomba ABS / Relé",
+    "C1130": "Nissan VDC: Señal del motor (ECM) inválida",
+    "C1142": "Nissan VDC: Sensor de presión de freno",
+    "C1155": "Nissan VDC: Nivel de líquido de frenos / Circuito",
+    # Airbag / SRS (Body)
+    "B0001": "Airbag conductor - Circuito etapa 1",
+    "B0002": "Airbag conductor - Circuito etapa 2",
+    "B0010": "Airbag frontal acompañante - Control de despliegue Etapa 1 (detrás de la guantera)",
+    "B0011": "Airbag frontal acompañante - Control de despliegue Etapa 2",
+    "B0020": "Airbag lateral izquierdo - Circuito",
+    "B0028": "Airbag lateral derecho - Circuito",
+    "B0050": "Sensor cinturón conductor - Circuito",
+    "B0070": "Pretensor cinturón conductor - Circuito",
+    "B0072": "Pretensor cinturón acompañante - Circuito",
+    "B1015": "Nissan SRS: Unidad de diagnóstico Airbag (Falla interna / Crash)",
+    "B1049": "Nissan SRS: Módulo Airbag conductor (Circuito abierto / Cinta espiral Clockspring)",
+    "B1054": "Nissan SRS: Módulo Airbag conductor (Cortocircuito a masa/positivo)",
+    "B1065": "Nissan SRS: Módulo Airbag acompañante (Circuito abierto)",
+    "B1209": "Nissan SRS: Registro de colisión (Crash Data almacenado)",
+    "B1210": "Nissan SRS: Detección de colisión frontal",
+    # Network / CAN
+    "U0100": "Pérdida de comunicación con ECM/PCM",
+    "U0121": "Pérdida de comunicación con módulo ABS/VDC",
+    "U0140": "Pérdida de comunicación con BCM",
+    "U0151": "Pérdida de comunicación con módulo Airbag (SRS)",
+    "U0155": "Pérdida de comunicación con tablero (IPC/Meter)",
+    "U1000": "Nissan: Falla de circuito de comunicación CAN",
+    "U1001": "Nissan: Circuito de comunicación CAN (ECM)",
+}
+
+
+def strip_can_header_and_reassemble(raw: str, expected_rx: str | None = None) -> list[str]:
+    """
+    Given raw ELM327 output with ATH1 & ATS0, extract payload hex strings per ECU.
+    Handles single-frame (e.g. '7E804410C1AF8') and ISO-TP multi-frame ('7E810144902...' / '7E821...').
+    When expected_rx is provided, strictly discards frames from any other CAN ID.
+    """
+    if not raw:
+        return []
+
+    lines = [ln.strip().replace(" ", "").upper() for ln in raw.splitlines() if ln.strip()]
+    frames_by_ecu: dict[str, list[str]] = {}
+    exp = expected_rx.upper() if expected_rx else None
+
+    for ln in lines:
+        if not re.fullmatch(r"[0-9A-F]+", ln):
+            continue
+        if len(ln) >= 5 and ln[0] == "7":
+            ecu = ln[:3]
+            data = ln[3:]
+        else:
+            ecu = "000"
+            data = ln
+        if exp and ecu != "000" and ecu != exp:
+            continue
+        frames_by_ecu.setdefault(ecu, []).append(data)
+
+    payloads: list[str] = []
+    for ecu, frames in frames_by_ecu.items():
+        if len(frames) == 1:
+            f = frames[0]
+            # Single frame PCI: 0x0N
+            if len(f) >= 2 and f[0] == "0":
+                length = int(f[1], 16)
+                payloads.append(f[2 : 2 + length * 2])
+            else:
+                payloads.append(f)
+        else:
+            # Multi-frame ISO-TP: First frame starts with '1', consecutive start with '2'
+            assembled = ""
+            expected_len = None
+            for f in frames:
+                if f.startswith("1") and len(f) >= 4:
+                    expected_len = int(f[1:4], 16)
+                    assembled += f[4:]
+                elif f.startswith("2") and len(f) >= 2:
+                    assembled += f[2:]
+                elif f.startswith("0") and len(f) >= 2:
+                    length = int(f[1], 16)
+                    payloads.append(f[2 : 2 + length * 2])
+            if assembled:
+                if expected_len:
+                    assembled = assembled[: expected_len * 2]
+                payloads.append(assembled)
+
+    return payloads
+
+
+def decode_pid_response(pid_hex: str, raw: str) -> Any:
+    pid_hex = pid_hex.upper()
+    if pid_hex not in OBD_PIDS:
+        return None
+    payloads = strip_can_header_and_reassemble(raw)
+    target_prefix = "41" + pid_hex
+    for p in payloads:
+        idx = p.find(target_prefix)
+        if idx != -1:
+            data_hex = p[idx + 4 :]
+            byte_list = [int(data_hex[i : i + 2], 16) for i in range(0, len(data_hex) - 1, 2)]
+            if byte_list:
+                try:
+                    return OBD_PIDS[pid_hex]["decode"](byte_list)
+                except Exception:
+                    return None
+    return None
+
+
+def decode_dtc_pair(b1: int, b2: int) -> str:
+    """Decode 2-byte SAE J2012 / ISO 15031 DTC into P/C/B/U code."""
+    first_char_map = {0: "P", 1: "C", 2: "B", 3: "U"}
+    prefix = first_char_map[(b1 >> 6) & 0x03]
+    d1 = (b1 >> 4) & 0x03
+    d2 = b1 & 0x0F
+    d3 = (b2 >> 4) & 0x0F
+    d4 = b2 & 0x0F
+    return f"{prefix}{d1}{d2:X}{d3:X}{d4:X}"
+
+
+def parse_obd_dtcs(raw: str, mode_reply_prefix: str = "43") -> list[dict]:
+    """Parse Mode 03 (43), Mode 07 (47), or Mode 0A (4A) DTCs."""
+    payloads = strip_can_header_and_reassemble(raw)
+    dtcs = []
+    seen = set()
+    for p in payloads:
+        idx = p.find(mode_reply_prefix)
+        if idx == -1:
+            continue
+        rest = p[idx + 2 :]
+        # On CAN ISO 15765-4, byte after 43 is often DTC count; check if length is odd-byte
+        bytes_arr = [int(rest[i : i + 2], 16) for i in range(0, len(rest) - 1, 2)]
+        if len(bytes_arr) % 2 == 1:
+            bytes_arr = bytes_arr[1:]  # skip count byte
+        for i in range(0, len(bytes_arr) - 1, 2):
+            b1, b2 = bytes_arr[i], bytes_arr[i + 1]
+            if b1 == 0 and b2 == 0:
+                continue
+            code = decode_dtc_pair(b1, b2)
+            if code not in seen:
+                seen.add(code)
+                dtcs.append({
+                    "code": code,
+                    "description": DTC_DESCRIPTIONS.get(code, "Código específico del fabricante (Consultar manual Nissan)"),
+                })
+    return dtcs
+
+
+def parse_vin_response(raw: str) -> str:
+    payloads = strip_can_header_and_reassemble(raw)
+    for p in payloads:
+        idx = p.find("4902")
+        if idx != -1:
+            hex_str = p[idx + 6 :]  # skip 49 02 01
+            chars = []
+            for i in range(0, len(hex_str) - 1, 2):
+                val = int(hex_str[i : i + 2], 16)
+                if 32 <= val <= 126:
+                    chars.append(chr(val))
+            vin = "".join(chars).strip()
+            if len(vin) >= 10:
+                return vin
+    return ""

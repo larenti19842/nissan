@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NISSAN KICKS 2022 PRO SCANNER — ELM327 WiFi</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">NISSAN</div>
+        <div>
+          <h1>KICKS 2022 MT <span class="pro-tag">PRO SCANNER</span></h1>
+          <p class="subtitle">Motor HR16DE 1.6L · Argentina · ELM327 WiFi + UDS</p>
+        </div>
+      </div>
+
+      <div class="conn-bar">
+        <div class="conn-inputs">
+          <select id="connMode" title="Modo de conexión">
+            <option value="wifi">ELM327 WiFi (Auto Real)</option>
+            <option value="simulator">Simulador Kicks 2022</option>
+          </select>
+          <input id="wifiHost" type="text" value="192.168.0.10" placeholder="IP Scanner" />
+          <input id="wifiPort" type="number" value="35000" placeholder="Puerto" />
+        </div>
+        <button id="btnConnect" class="btn btn-primary">Conectar</button>
+        <button id="btnDisconnect" class="btn btn-ghost hidden">Desconectar</button>
+        <div id="statusPill" class="status-pill offline">
+          <span class="dot"></span>
+          <span id="statusText">Desconectado</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Vehicle Info Strip -->
+    <div class="vehicle-strip">
+      <div><strong>Vehículo:</strong> <span id="infoVehicle">Nissan Kicks 2022 MT (HR16DE)</span></div>
+      <div><strong>VIN:</strong> <span id="infoVin">—</span></div>
+      <div><strong>Adaptador:</strong> <span id="infoAdapter">—</span></div>
+      <div><strong>Protocolo:</strong> <span id="infoProtocol">—</span></div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="telemetry">Telemetría en Vivo</button>
+      <button class="tab" data-tab="auto">Diagnóstico Automatizado</button>
+      <button class="tab" data-tab="modules">Módulos y Airbag (UDS)</button>
+      <button class="tab" data-tab="service">Reseteos y Reparación</button>
+      <button class="tab" data-tab="console">Consola AT / UDS</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="content">
+      <!-- TAB 1: TELEMETRÍA -->
+      <section id="tab-telemetry" class="tab-panel active">
+        <div class="gauges-row">
+          <div class="gauge-card">
+            <svg viewBox="0 0 180 120" class="gauge-svg">
+              <path d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-bg" />
+              <path id="arc-rpm" d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-fill accent" />
+            </svg>
+            <div class="gauge-val" id="val-rpm">0</div>
+            <div class="gauge-label">RPM Motor</div>
+          </div>
+
+          <div class="gauge-card">
+            <svg viewBox="0 0 180 120" class="gauge-svg">
+              <path d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-bg" />
+              <path id="arc-speed" d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-fill blue" />
+            </svg>
+            <div class="gauge-val" id="val-speed">0</div>
+            <div class="gauge-label">Velocidad (km/h)</div>
+          </div>
+
+          <div class="gauge-card">
+            <svg viewBox="0 0 180 120" class="gauge-svg">
+              <path d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-bg" />
+              <path id="arc-coolant" d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-fill warn" />
+            </svg>
+            <div class="gauge-val" id="val-coolant">—</div>
+            <div class="gauge-label">Refrigerante (°C)</div>
+          </div>
+
+          <div class="gauge-card">
+            <svg viewBox="0 0 180 120" class="gauge-svg">
+              <path d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-bg" />
+              <path id="arc-voltage" d="M 20 100 A 70 70 0 0 1 160 100" class="gauge-fill green" />
+            </svg>
+            <div class="gauge-val" id="val-voltage">—</div>
+            <div class="gauge-label">Batería / Alternador (V)</div>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box"><span>Carga Motor</span><strong id="m-load">—</strong></div>
+          <div class="metric-box"><span>Mariposa (TPS)</span><strong id="m-tps">—</strong></div>
+          <div class="metric-box"><span>Flujo Aire (MAF)</span><strong id="m-maf">—</strong></div>
+          <div class="metric-box"><span>Presión Múltiple (MAP)</span><strong id="m-map">—</strong></div>
+          <div class="metric-box"><span>Avance Encendido</span><strong id="m-timing">—</strong></div>
+          <div class="metric-box"><span>Ajuste Corto (STFT)</span><strong id="m-stft">—</strong></div>
+          <div class="metric-box"><span>Ajuste Largo (LTFT)</span><strong id="m-ltft">—</strong></div>
+          <div class="metric-box"><span>Temp. Admisión (IAT)</span><strong id="m-iat">—</strong></div>
+          <div class="metric-box"><span>Presión Barométrica</span><strong id="m-baro">—</strong></div>
+          <div class="metric-box"><span>Nivel Combustible</span><strong id="m-fuel">—</strong></div>
+          <div class="metric-box"><span>Temp. Ambiente</span><strong id="m-amb">—</strong></div>
+          <div class="metric-box"><span>Tiempo en Marcha</span><strong id="m-runtime">—</strong></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Gráfico en Tiempo Real — RPM y Ajuste de Combustible (STFT)</h3>
+          </div>
+          <canvas id="liveChart" width="900" height="200"></canvas>
+        </div>
+      </section>
+
+      <!-- TAB 2: DIAGNÓSTICO AUTOMATIZADO -->
+      <section id="tab-auto" class="tab-panel">
+        <div class="card action-banner">
+          <div>
+            <h2>Diagnóstico Integral Automatizado</h2>
+            <p>Analiza telemetría en vivo, carga de alternador, refrigeración, mezcla de inyección y sondea los 7 módulos CAN del Nissan Kicks 2022.</p>
+          </div>
+          <button id="btnRunAuto" class="btn btn-primary btn-lg">Ejecutar Diagnóstico Completo</button>
+        </div>
+
+        <div id="autoResults" class="hidden">
+          <div class="score-card">
+            <div class="score-circle" id="scoreCircle">
+              <span id="scoreVal">--</span>
+              <small>/100</small>
+            </div>
+            <div>
+              <h3 id="scoreStatus">Esperando análisis...</h3>
+              <p id="scoreSummary">Presiona "Ejecutar Diagnóstico Completo" para generar el informe.</p>
+            </div>
+          </div>
+
+          <div id="findingsList" class="findings-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: MÓDULOS Y AIRBAG -->
+      <section id="tab-modules" class="tab-panel">
+        <div class="card action-banner">
+          <div>
+            <h2>Escáner Multi-Módulo (OBD-II + Nissan UDS)</h2>
+            <p>Consulta Motor (ECM), ABS/VDC, <strong>Airbag (SRS)</strong>, Carrocería (BCM), Dirección (EPS), Tablero e IPDM.</p>
+          </div>
+          <div class="btn-group">
+            <button id="btnScanObd" class="btn btn-secondary">Leer OBD-II Motor</button>
+            <button id="btnScanModules" class="btn btn-primary">Escanear Todos los Módulos</button>
+          </div>
+        </div>
+
+        <div class="alert-info">
+          <strong>Diagnóstico específico Nissan Kicks 2022 — Error B0010(13):</strong>
+          Indica <b>Circuito Abierto (FTB 0x13)</b> en el circuito del <b>Airbag Frontal del Acompañante Etapa 1</b> (detrás de la guantera). <b>IMPORTANTE:</b> Antes de borrar códigos (<code>14 FF FF FF</code>) o desconectar fichas, ejecuta <b>Inspección Profunda SRS</b> y exporta la <b>Constancia Técnica</b>, ya que borrar el código destruye el Freeze Frame (<code>19 04</code>) y los contadores (<code>19 06</code>) que demuestran la reincidencia.
+        </div>
+
+        <!-- MONITOR SRS EN VIVO / CICLO DE IGNICIÓN -->
+        <div class="card srs-monitor-card">
+          <div class="action-banner" style="margin-bottom:12px;">
+            <div>
+              <h3>Monitor SRS y Descubrimiento Seguro de Bus CAN</h3>
+              <p>Identifica qué par CAN responde al SRS (<code>752/772</code>, <code>770/778</code> o <code>744/764</code>) usando solo lectura <code>22 F1xx</code> / <code>3E 00</code>, y vigila <code>TestFailed</code>. <i>Nota: muchas centrales SRS retienen <code>TestFailed=1</code> durante todo el ciclo de ignición (requieren Contacto OFF → ON ~7s para re-evaluar).</i></p>
+            </div>
+            <div class="btn-group">
+              <button id="btnDiscoverCan" class="btn btn-secondary">Descubrir Bus CAN (Solo Lectura)</button>
+              <button id="btnStartSrsMon" class="btn btn-primary">Iniciar Monitor SRS</button>
+              <button id="btnStopSrsMon" class="btn btn-ghost hidden">Detener Monitor</button>
+              <button id="btnSimToggleSrs" class="btn btn-secondary hidden">Simular Ficha OK / Falla</button>
+            </div>
+          </div>
+          <div id="srsMonStatus" class="srs-mon-banner idle">
+            Monitor detenido. Presiona "Descubrir Bus CAN" para confirmar el ID real del SRS o "Iniciar Monitor SRS".
+          </div>
+          <div id="srsMonDetails" class="srs-mon-details"></div>
+          <div id="canDiscoverOutput" class="hidden"></div>
+        </div>
+
+        <!-- INSPECCIÓN PROFUNDA SRS + CONSTANCIA CONCESIONARIO -->
+        <div class="card">
+          <div class="action-banner" style="margin-bottom:12px;">
+            <div>
+              <h3>Inspección Forense Central SRS (<code>22 F1xx / 19 0A / 19 03 / 19 04 / 19 06</code>)</h3>
+              <p>Lee identidad completa (VIN interno <code>F190</code>, Pieza <code>F187</code>, Proveedor <code>F18A</code>, Sistema <code>F197</code>), máscara de bits soportados y estado de Etapa 2 <code>B0011</code> (<code>19 0A</code>), Freeze Frame (<code>19 04</code>) y Datos Extendidos (<code>19 06</code>).</p>
+            </div>
+            <div class="btn-group">
+              <button id="btnDeepSrs" class="btn btn-primary">Inspección Profunda SRS</button>
+              <button id="btnExportSrsReport" class="btn btn-ghost">Exportar Constancia (.txt)</button>
+            </div>
+          </div>
+          <div id="srsDeepOutput" class="hidden"></div>
+        </div>
+
+        <div id="obdDtcBox" class="card hidden">
+          <h3>Códigos OBD-II Estándar (Motor / Emisiones)</h3>
+          <div id="obdDtcContent"></div>
+        </div>
+
+        <div id="modulesGrid" class="modules-grid"></div>
+      </section>
+
+      <!-- TAB 4: RESETEOS Y REPARACIÓN -->
+      <section id="tab-service" class="tab-panel">
+        <div class="service-grid">
+          <div class="card">
+            <h3>1. Apagar Testigo Check Engine (Modo 04)</h3>
+            <p>Borra códigos de falla almacenados y pendientes del ECM y apaga la luz MIL del tablero. Reinicia monitores de emisiones.</p>
+            <button id="btnClearMil" class="btn btn-danger">Borrar Códigos Motor (Modo 04)</button>
+            <div id="resClearMil" class="action-result"></div>
+          </div>
+
+          <div class="card">
+            <h3>2. Apagar Luz de Airbag / SRS (UDS <code>14 FF FF FF</code>)</h3>
+            <p>Envía comando UDS <code>10 03/C0</code> + <code>14 FF FF FF</code> al módulo SRS detectado (ej. <code>752/772</code> o <code>770/778</code>). <b>Advertencia:</b> borra el Freeze Frame (<code>19 04</code>) y contadores (<code>19 06</code>); exporta la Constancia Técnica antes de borrar.</p>
+            <button id="btnClearSrs" class="btn btn-danger">Intentar Borrar SRS / Airbag</button>
+            <div id="resClearSrs" class="action-result"></div>
+          </div>
+
+          <div class="card">
+            <h3>3. Borrar Otros Módulos Nissan</h3>
+            <p>Selecciona un módulo para enviar reseteo de códigos UDS (<code>14 FF FF FF</code>):</p>
+            <div class="btn-wrap">
+              <button class="btn btn-secondary btn-clear-mod" data-mod="ABS">Borrar ABS / VDC</button>
+              <button class="btn btn-secondary btn-clear-mod" data-mod="BCM">Borrar BCM</button>
+              <button class="btn btn-secondary btn-clear-mod" data-mod="EPS">Borrar Dirección (EPS)</button>
+              <button class="btn btn-secondary btn-clear-mod" data-mod="METER">Borrar Tablero</button>
+              <button class="btn btn-secondary btn-clear-mod" data-mod="IPDM">Borrar IPDM</button>
+            </div>
+            <div id="resClearMod" class="action-result"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Guías de Reparación y Aprendizaje Manual (Nissan Kicks HR16DE MT)</h3>
+          <div class="guides-grid">
+            <div class="guide-box">
+              <h4>Guía Específica Error <code>B0010(13)</code> (Airbag Acompañante — Kicks 2022)</h4>
+              <ol>
+                <li><b>Evidencia primero:</b> Ejecuta <b>Inspección Profunda SRS</b> y exporta la <b>Constancia (.txt)</b> <i>antes</i> de borrar códigos o tocar cables. Si tiene <code>B0010-13</code> sin <code>B0011</code> (Etapa 2), suele apuntar a un único terminal/pin flojo más que a ficha totalmente desconectada.</li>
+                <li><b>Seguridad obligatoria:</b> Antes de revisar conectores amarillos detrás de la guantera, desconecta el borne negativo de la batería y espera <b>mínimo 3–10 minutos</b>. <b>NUNCA</b> midas con multímetro/óhmetro directo sobre el inflador (puede detonarlo).</li>
+                <li><b>Verificación realista por ciclo:</b> Muchas centrales SRS retienen <code>TestFailed=1</code> hasta el siguiente ciclo de contacto. Tras reconectar batería, pon Contacto ON, espera ~7 s de autotest y consulta <code>19 02 FF</code> antes de intentar borrar.</li>
+                <li><b>Recall / Garantía:</b> Verifica tu VIN en <code>nissan.com.ar/clientes/recall-airbags.html</code> y exige al concesionario hoja de diagnóstico previa y prueba con simulador (~2.2 Ω) si persiste.</li>
+              </ol>
+            </div>
+
+            <div class="guide-box">
+              <h4>Aprendizaje Cuerpo Mariposa y Ralentí (IAVL)</h4>
+              <ol>
+                <li>Motor a temperatura normal (<b>Refrigerante 70–95 °C</b>), luces/A.A. apagados, caja en Punto Muerto.</li>
+                <li><b>Posición pedal liberado:</b> Contacto ON 2 seg, OFF 10 seg, ON 2 seg, OFF 10 seg.</li>
+                <li><b>Mariposa cerrada:</b> Contacto ON 1 seg, OFF 10 seg (escucharás el motor de la mariposa calibrar).</li>
+                <li><b>Aprendizaje Aire Ralentí (IAVL):</b> Contacto ON 3 seg; pisa a fondo y suelta el acelerador 5 veces en 5 seg; espera 7 seg; pisa a fondo 20 seg hasta que Check Engine quede fijo; suelta y arranca en 3 seg. Deja regular 20 seg.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CONSOLA AT / UDS -->
+      <section id="tab-console" class="tab-panel">
+        <div class="card">
+          <h3>Consola Directa ELM327 (Comandos AT / OBD-II / UDS)</h3>
+          <div class="quick-cmds">
+            <button class="btn btn-ghost btn-qcmd" data-cmd="ATZ">ATZ (Reset)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="ATRV">ATRV (Voltaje)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="ATDP">ATDP (Protocolo)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="0100">0100 (PIDs)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="03">03 (DTC Motor)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="0902">0902 (VIN)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="ATSH744">ATSH744 (Header SRS)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="1902FF">1902FF (Leer UDS)</button>
+          </div>
+          <div id="consoleLog" class="console-log"></div>
+          <form id="consoleForm" class="console-form">
+            <input id="consoleInput" type="text" placeholder="Ej: ATRV, 010C, ATSH744, 1003, 1902FF..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Enviar</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,202 @@
+"""
+Async TCP client for ELM327 WiFi OBD-II adapters (default 192.168.0.10:35000).
+Handles initialization, CAN header switching, ISO-TP flow control for UDS,
+and clean prompt-delimited framing.
+"""
+
+import asyncio
+import re
+from typing import Optional
+
+
+class ELM327Error(Exception):
+    pass
+
+
+class ELM327Client:
+    def __init__(self, host: str = "192.168.0.10", port: int = 35000):
+        self.host = host
+        self.port = port
+        self.reader: Optional[asyncio.StreamReader] = None
+        self.writer: Optional[asyncio.StreamWriter] = None
+        self.connected: bool = False
+        self.adapter_version: str = ""
+        self.protocol_name: str = ""
+        self._lock = asyncio.Lock()
+
+    async def connect(self, host: Optional[str] = None, port: Optional[int] = None, timeout: float = 5.0) -> dict:
+        if host:
+            self.host = host
+        if port:
+            self.port = port
+
+        await self.disconnect()
+
+        try:
+            self.reader, self.writer = await asyncio.wait_for(
+                asyncio.open_connection(self.host, self.port),
+                timeout=timeout,
+            )
+            self.connected = True
+        except Exception as e:
+            self.connected = False
+            raise ELM327Error(f"No se pudo conectar a {self.host}:{self.port} ({e})")
+
+        try:
+            init_log = await self.initialize()
+            return {
+                "connected": True,
+                "host": self.host,
+                "port": self.port,
+                "adapter_version": self.adapter_version,
+                "protocol": self.protocol_name,
+                "init_log": init_log,
+            }
+        except Exception as e:
+            await self.disconnect()
+            raise ELM327Error(f"Conectado por TCP pero falló la inicialización ELM327: {e}")
+
+    async def disconnect(self):
+        self.connected = False
+        if self.writer:
+            try:
+                self.writer.close()
+                await self.writer.wait_closed()
+            except Exception:
+                pass
+        self.reader = None
+        self.writer = None
+
+    async def initialize(self) -> list[dict]:
+        """Standard ELM327 initialization optimized for Nissan CAN (ISO 15765-4 11-bit 500kbps)."""
+        log = []
+        cmds = [
+            ("ATZ", 2.5),    # Reset adapter
+            ("ATE0", 1.5),   # Echo off
+            ("ATL0", 1.5),   # Linefeeds off
+            ("ATS0", 1.5),   # Spaces off (cleaner hex parsing)
+            ("ATH1", 1.5),   # Headers on (needed for multi-module CAN IDs)
+            ("ATAL", 1.5),   # Allow long (>7 byte) messages
+            ("ATAT1", 1.2),  # Adaptive timing on
+            ("ATSTFF", 1.2), # Max P2 ECU timeout (~1020ms) for slow SRS/body modules
+            ("ATSP6", 2.0),  # Try ISO 15765-4 CAN (11 bit, 500 kbaud) first (Nissan Kicks)
+            ("ATDP", 1.5),   # Describe protocol
+        ]
+        for cmd, t in cmds:
+            resp = await self.send_command(cmd, timeout=t)
+            log.append({"cmd": cmd, "resp": resp})
+            if cmd == "ATZ":
+                self.adapter_version = resp.replace("ATZ", "").strip() or "ELM327"
+            elif cmd == "ATDP":
+                self.protocol_name = resp
+
+        # Quick bus check; if ATSP6 fails to talk to ECM, fall back to ATSP0 (Auto)
+        test = await self.send_command("0100", timeout=3.0)
+        log.append({"cmd": "0100", "resp": test})
+        if any(err in test for err in ("UNABLE TO CONNECT", "NO DATA", "ERROR")):
+            await self.send_command("ATSP0", timeout=2.0)
+            test2 = await self.send_command("0100", timeout=4.0)
+            dp = await self.send_command("ATDP", timeout=1.5)
+            self.protocol_name = dp
+            log.append({"cmd": "ATSP0 -> 0100", "resp": f"{test2} ({dp})"})
+
+        return log
+
+    async def _flush_rx(self):
+        """Drain any stale bytes in the TCP stream before issuing a new command."""
+        if not self.reader:
+            return
+        while True:
+            try:
+                stale = await asyncio.wait_for(self.reader.read(1024), timeout=0.005)
+                if not stale:
+                    break
+            except asyncio.TimeoutError:
+                break
+            except Exception:
+                break
+
+    async def _read_until_prompt(self, timeout: float) -> str:
+        buf = bytearray()
+        deadline = asyncio.get_event_loop().time() + timeout
+        while True:
+            remaining = deadline - asyncio.get_event_loop().time()
+            if remaining <= 0:
+                break
+            chunk = await asyncio.wait_for(self.reader.read(1024), timeout=remaining)
+            if not chunk:
+                self.connected = False
+                raise ELM327Error("Conexión cerrada por el scanner WiFi")
+            buf.extend(chunk)
+            if b">" in buf:
+                break
+        return buf.decode("ascii", errors="ignore")
+
+    @staticmethod
+    def _clean_response(text: str, clean_cmd: str) -> str:
+        text = text.replace(">", "").replace("\r", "\n")
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if lines and lines[0].upper() == clean_cmd:
+            lines = lines[1:]
+        lines = [ln for ln in lines if not ln.startswith("SEARCHING")]
+        return "\n".join(lines).strip()
+
+    async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
+        if not self.connected or not self.reader or not self.writer:
+            raise ELM327Error("Scanner no conectado")
+
+        async with self._lock:
+            clean_cmd = cmd.strip().upper()
+            try:
+                await self._flush_rx()
+                self.writer.write((clean_cmd + "\r").encode("ascii"))
+                await self.writer.drain()
+
+                raw_text = await self._read_until_prompt(timeout)
+                cleaned = self._clean_response(raw_text, clean_cmd)
+
+                # Handle UDS 7F <SID> 78 (ResponsePending) if adapter returned early without full reply
+                compact = cleaned.replace(" ", "").upper()
+                if re.search(r"7F[0-9A-F]{2}78", compact) and len(compact) <= 16:
+                    try:
+                        extra_text = await self._read_until_prompt(5.0)
+                        extra_cleaned = self._clean_response(extra_text, clean_cmd)
+                        if extra_cleaned:
+                            cleaned = extra_cleaned
+                    except asyncio.TimeoutError:
+                        pass
+
+                return cleaned
+            except asyncio.TimeoutError:
+                return "TIMEOUT"
+            except ELM327Error:
+                raise
+            except Exception as e:
+                self.connected = False
+                raise ELM327Error(f"Error de comunicación TCP: {e}")
+
+    async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None):
+        """Configure ELM327 TX header, RX filter, and ISO-TP flow control for UDS module queries."""
+        await self.send_command(f"ATSH{tx_id}", timeout=1.0)
+        if rx_id:
+            await self.send_command(f"ATCRA{rx_id}", timeout=1.0)
+        else:
+            await self.send_command("ATAR", timeout=1.0)
+        # Set Flow Control so multi-frame UDS responses (e.g. multiple DTCs) work cleanly
+        await self.send_command(f"ATFCSH{tx_id}", timeout=1.0)
+        await self.send_command("ATFCSD300000", timeout=1.0)
+        await self.send_command("ATFCSM1", timeout=1.0)
+
+    async def reset_can_target(self):
+        """Restore default OBD-II broadcast header (7DF) and automatic RX filtering."""
+        await self.send_command("ATFCSM0", timeout=1.0)
+        await self.send_command("ATAR", timeout=1.0)
+        await self.send_command("ATSH7DF", timeout=1.0)
+
+    @staticmethod
+    def is_error_response(resp: str) -> bool:
+        upper = resp.upper()
+        return any(
+            err in upper
+            for err in ("NO DATA", "CAN ERROR", "UNABLE TO CONNECT", "STOPPED", "TIMEOUT", "BUS INIT", "?")
+        ) or not upper.strip()
