@@ -20,8 +20,10 @@ from .nissan_uds import (
     clear_module_dtcs_uds,
     discover_can_modules_safe,
     inspect_srs_deep,
+    load_can_profile,
     monitor_srs_live_once,
     probe_and_read_module,
+    save_can_profile,
 )
 from .obd_protocol import OBD_PIDS, decode_pid_response, parse_obd_dtcs, parse_vin_response
 from .simulator import NissanKicksSimulator
@@ -304,6 +306,24 @@ async def srs_live_monitor(tx: Optional[str] = None, rx: Optional[str] = None):
             return await monitor_srs_live_once(state.elm, tx=tx, rx=rx)
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
+
+
+class CanProfileUpdate(BaseModel):
+    srs_tx: str
+    srs_rx: str
+
+
+@app.get("/api/nissan/can/profile")
+async def get_can_profile():
+    return load_can_profile()
+
+
+@app.post("/api/nissan/can/profile")
+async def update_can_profile(req: CanProfileUpdate):
+    prof = load_can_profile()
+    prof["srs_tx"] = normalize_can_id(req.srs_tx)
+    prof["srs_rx"] = normalize_can_id(req.srs_rx)
+    return save_can_profile(prof)
 
 
 @app.post("/api/nissan/can/discover")

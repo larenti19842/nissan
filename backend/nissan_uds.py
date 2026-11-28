@@ -5,11 +5,16 @@ strict CAN RX attribution, and safe read-only SRS forensic inspection.
 """
 
 from datetime import datetime
+import json
+from pathlib import Path
 from typing import Optional
 
 from .elm327 import ELM327Client
 from .obd_protocol import DTC_DESCRIPTIONS, decode_dtc_pair, strip_can_header_and_reassemble
-from .srs_guard import is_srs_target, log_srs_audit, validate_srs_uds_command
+from .srs_guard import is_srs_target, log_srs_audit, normalize_can_id, validate_srs_uds_command
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CAN_PROFILE_PATH = BASE_DIR / "data" / "can_profile.json"
 
 # Renault-Nissan Alliance 11-bit CAN module addressing (500 kbps)
 # Note: On Alliance platforms, 752/772 (and 770/778) is commonly SRS/ACU while 744/764 is HVAC.
@@ -92,9 +97,36 @@ NISSAN_MODULES: list[dict] = [
 SRS_CANDIDATE_IDS: list[tuple[str, str]] = [
     ("752", "772"),
     ("770", "778"),
-    ("744", "764"),
     ("768", "76C"),
 ]
+
+
+def load_can_profile() -> dict:
+    try:
+        if CAN_PROFILE_PATH.exists():
+            return json.loads(CAN_PROFILE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {"srs_tx": None, "srs_rx": None, "discovered_modules": []}
+
+
+def save_can_profile(profile: dict) -> dict:
+    CAN_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CAN_PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+    return profile
+
+
+def get_srs_candidates(tx: Optional[str] = None, rx: Optional[str] = None) -> list[tuple[str, str]]:
+    if tx and rx:
+        return [(normalize_can_id(tx), normalize_can_id(rx))]
+    prof = load_can_profile()
+    candidates = list(SRS_CANDIDATE_IDS)
+    if prof.get("srs_tx") and prof.get("srs_rx"):
+        pinned = (normalize_can_id(prof["srs_tx"]), normalize_can_id(prof["srs_rx"]))
+        if pinned in candidates:
+            candidates.remove(pinned)
+        candidates.insert(0, pinned)
+    return candidates
 
 UDS_NRC_ES: dict[str, str] = {
     "11": "Servicio no soportado por el módulo (ServiceNotSupported)",
@@ -177,11 +209,11 @@ def parse_uds_19_02_dtcs(raw: str, expected_rx: Optional[str] = None) -> tuple[l
     avail_mask_hex = None
 
     for p in payloads:
-        idx = p.find("5902")
-        if idx == -1 or len(p) < idx + 6:
+        if not p.startswith("5902") or len(p) < 6:
             continue
-        avail_mask_hex = p[idx + 4 : idx + 6]
-        rest = p[idx + 6 :]
+        avail_mask_hex = p[4:6]
+        avail_mask_int = int(avail_mask_hex, 16)
+        rest = p[6:]
         bytes_arr = [int(rest[i : i + 2], 16) for i in range(0, len(rest) - 1, 2)]
         for i in range(0, len(bytes_arr) - 3, 4):
             b1, b2, ftb, status = bytes_arr[i], bytes_arr[i + 1], bytes_arr[i + 2], bytes_arr[i + 3]
@@ -192,18 +224,26 @@ def parse_uds_19_02_dtcs(raw: str, expected_rx: Optional[str] = None) -> tuple[l
             full_code = f"{code}-{ftb_hex}" if ftb else code
             if full_code not in seen:
                 seen.add(full_code)
-                test_failed = bool(status & 0x01)
-                confirmed = bool(status & 0x08)
-                mil_on = bool(status & 0x80)
+                effective_status = status & avail_mask_int if avail_mask_int else status
+                test_failed = bool(effective_status & 0x01)
+                confirmed = bool(effective_status & 0x08)
+                mil_on = bool(effective_status & 0x80)
+                status_bits = decode_status_mask(effective_status)
                 status_labels = []
                 if test_failed:
                     status_labels.append("Activo (TestFailed)")
-                if status & 0x02:
+                if effective_status & 0x02:
                     status_labels.append("Falló en este ciclo")
-                if status & 0x04:
+                if effective_status & 0x04:
                     status_labels.append("Pendiente")
                 if confirmed:
                     status_labels.append("Confirmado")
+                if effective_status & 0x10:
+                    status_labels.append("Test no completado desde borrado")
+                if effective_status & 0x20:
+                    status_labels.append("Falló desde último borrado")
+                if effective_status & 0x40:
+                    status_labels.append("Test no completado en este ciclo")
                 if mil_on:
                     status_labels.append("Luz Testigo ON")
 
@@ -223,6 +263,8 @@ def parse_uds_19_02_dtcs(raw: str, expected_rx: Optional[str] = None) -> tuple[l
                     "confirmed": confirmed,
                     "mil_on": mil_on,
                     "status_hex": f"0x{status:02X}",
+                    "status_effective_hex": f"0x{effective_status:02X}",
+                    "status_bits": status_bits,
                     "status_text": ", ".join(status_labels) or "Almacenado",
                     "description": full_desc,
                 })
@@ -474,7 +516,9 @@ async def clear_module_dtcs_uds(
         return {"success": False, "message": f"Módulo desconocido: {module_id}"}
 
     if tx_override and rx_override:
-        attempts = [(tx_override.upper(), rx_override.upper())]
+        attempts = [(normalize_can_id(tx_override), normalize_can_id(rx_override))]
+    elif module_id == "SRS":
+        attempts = get_srs_candidates()
     else:
         attempts = [(mod["tx"], mod["rx"])]
         if mod.get("alt_tx") and mod.get("alt_rx"):
@@ -538,7 +582,7 @@ async def monitor_srs_live_once(
     Poll SRS module UDS 19 02 FF to check TestFailed bit 0 and Confirmed bit 3.
     Note: Some SRS ECUs latch TestFailed for the entire ignition cycle (require IGN OFF->ON to re-test).
     """
-    candidates = [(tx.upper(), rx.upper())] if (tx and rx) else SRS_CANDIDATE_IDS
+    candidates = get_srs_candidates(tx, rx)
     try:
         for cand_tx, cand_rx in candidates:
             await client.set_can_target(cand_tx, cand_rx)
@@ -619,6 +663,13 @@ async def discover_can_modules_safe(client: ELM327Client) -> dict:
                 "likely_role": _guess_module_role(tx, ident),
             })
 
+        prof = load_can_profile()
+        prof["discovered_modules"] = discovered
+        for item in discovered:
+            if "Confirmado por DID" in item["likely_role"]:
+                prof["srs_tx"] = item["tx"]
+                prof["srs_rx"] = item["rx"]
+        save_can_profile(prof)
         return {"scanned_pairs": len(pairs), "found": discovered}
     finally:
         await client.reset_can_target()
@@ -654,7 +705,7 @@ async def inspect_srs_deep(
     - Snapshot Identification: 19 03
     - Freeze Frame Snapshot (19 04) + Extended Data Counters (19 06) per DTC
     """
-    candidates = [(tx.upper(), rx.upper())] if (tx and rx) else SRS_CANDIDATE_IDS
+    candidates = get_srs_candidates(tx, rx)
     timestamp = datetime.now().isoformat(timespec="seconds")
     try:
         active_tx, active_rx = None, None
@@ -689,6 +740,11 @@ async def inspect_srs_deep(
                 "timestamp": timestamp,
                 "warning": "No se detectó respuesta del módulo SRS en 752/772, 770/778, 744/764 ni 768/76C.",
             }
+
+        prof = load_can_profile()
+        prof["srs_tx"] = active_tx
+        prof["srs_rx"] = active_rx
+        save_can_profile(prof)
 
         try:
             # 1. ECU Identification DIDs

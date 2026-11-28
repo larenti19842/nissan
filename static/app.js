@@ -422,11 +422,17 @@ $("btnStopSrsMon").addEventListener("click", () => {
   $("srsMonStatus").textContent = "Monitor SRS detenido.";
 });
 
-window.selectSrsTarget = (tx, rx) => {
+window.selectSrsTarget = async (tx, rx) => {
   srsTargetTx = tx;
   srsTargetRx = rx;
+  try {
+    await api("/api/nissan/can/profile", {
+      method: "POST",
+      body: JSON.stringify({ srs_tx: tx, srs_rx: rx }),
+    });
+  } catch (_) {}
   $("srsMonStatus").className = "srs-mon-banner circuit-ok";
-  $("srsMonStatus").textContent = `Objetivo SRS fijado en CAN TX=${tx} / RX=${rx}. Ya puedes usar Monitor SRS o Inspección Profunda.`;
+  $("srsMonStatus").textContent = `Objetivo SRS fijado y guardado en CAN TX=${tx} / RX=${rx}. Ya puedes usar Monitor SRS o Inspección Profunda.`;
 };
 
 $("btnDiscoverCan").addEventListener("click", async () => {
@@ -675,6 +681,15 @@ document.querySelectorAll(".btn-qcmd").forEach((btn) => {
 });
 
 // Init on load
+api("/api/nissan/can/profile")
+  .then((p) => {
+    if (p && p.srs_tx && p.srs_rx) {
+      srsTargetTx = p.srs_tx;
+      srsTargetRx = p.srs_rx;
+    }
+  })
+  .catch(() => {});
+
 api("/api/status").then((s) => {
   updateStatusUI(s);
   if (s.connected) startTelemetryWS();

@@ -206,61 +206,100 @@ DTC_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def strip_can_header_and_reassemble(raw: str, expected_rx: str | None = None) -> list[str]:
+def reassemble_isotp_detailed(raw: str, expected_rx: str | None = None) -> dict:
     """
-    Given raw ELM327 output with ATH1 & ATS0, extract payload hex strings per ECU.
-    Handles single-frame (e.g. '7E804410C1AF8') and ISO-TP multi-frame ('7E810144902...' / '7E821...').
-    When expected_rx is provided, strictly discards frames from any other CAN ID.
+    Reassemble ELM327 ATH1/ATS0 frames per ECU with strict ISO-TP (ISO 15765-2) validation:
+    - Strict expected_rx CAN ID filtering (rejects mismatched or unheaded lines when expected_rx is set)
+    - Single frame 0N (1 <= N <= 7) with padding trim
+    - Multi-frame 1x xx + 21..2F->20 sequence wrap-around validation and truncation detection
+    Returns {"payloads": list[str], "errors": list[str]}.
     """
     if not raw:
-        return []
+        return {"payloads": [], "errors": []}
 
     lines = [ln.strip().replace(" ", "").upper() for ln in raw.splitlines() if ln.strip()]
     frames_by_ecu: dict[str, list[str]] = {}
-    exp = expected_rx.upper() if expected_rx else None
+    exp = expected_rx.upper().lstrip("0") if expected_rx else None
 
     for ln in lines:
         if not re.fullmatch(r"[0-9A-F]+", ln):
             continue
         if len(ln) >= 5 and ln[0] == "7":
-            ecu = ln[:3]
+            ecu = ln[:3].lstrip("0") or "0"
             data = ln[3:]
         else:
+            if exp:
+                continue  # Strict mode: discard non-CAN-headed lines
             ecu = "000"
             data = ln
-        if exp and ecu != "000" and ecu != exp:
+        if exp and ecu != exp:
             continue
         frames_by_ecu.setdefault(ecu, []).append(data)
 
     payloads: list[str] = []
+    errors: list[str] = []
+
     for ecu, frames in frames_by_ecu.items():
-        if len(frames) == 1:
-            f = frames[0]
-            # Single frame PCI: 0x0N
-            if len(f) >= 2 and f[0] == "0":
-                length = int(f[1], 16)
-                payloads.append(f[2 : 2 + length * 2])
-            else:
-                payloads.append(f)
-        else:
-            # Multi-frame ISO-TP: First frame starts with '1', consecutive start with '2'
+        assembled = ""
+        expected_len: int | None = None
+        next_seq = 1
+        corrupted = False
+
+        def flush_assembled():
+            nonlocal assembled, expected_len, next_seq, corrupted
+            if expected_len is not None:
+                if not corrupted and len(assembled) >= expected_len * 2:
+                    payloads.append(assembled[: expected_len * 2])
+                else:
+                    errors.append(
+                        f"ECU {ecu}: trama ISO-TP incompleta o corrupta (esperado {expected_len}B, recibido {len(assembled)//2}B)"
+                    )
             assembled = ""
             expected_len = None
-            for f in frames:
-                if f.startswith("1") and len(f) >= 4:
-                    expected_len = int(f[1:4], 16)
-                    assembled += f[4:]
-                elif f.startswith("2") and len(f) >= 2:
-                    assembled += f[2:]
-                elif f.startswith("0") and len(f) >= 2:
-                    length = int(f[1], 16)
-                    payloads.append(f[2 : 2 + length * 2])
-            if assembled:
-                if expected_len:
-                    assembled = assembled[: expected_len * 2]
-                payloads.append(assembled)
+            next_seq = 1
+            corrupted = False
 
-    return payloads
+        for f in frames:
+            pci_type = f[0] if f else ""
+            if pci_type == "0" and len(f) >= 2:
+                flush_assembled()
+                sf_len = int(f[1], 16)
+                if 1 <= sf_len <= 7 and len(f) >= 2 + sf_len * 2:
+                    payloads.append(f[2 : 2 + sf_len * 2])
+                else:
+                    errors.append(f"ECU {ecu}: Single Frame inválido ({f})")
+            elif pci_type == "1" and len(f) >= 4:
+                flush_assembled()
+                expected_len = int(f[1:4], 16)
+                if expected_len == 0:
+                    errors.append(f"ECU {ecu}: First Frame con longitud 0")
+                    expected_len = None
+                else:
+                    assembled = f[4:]
+                    next_seq = 1
+                    corrupted = False
+            elif pci_type == "2" and len(f) >= 2:
+                if expected_len is None:
+                    errors.append(f"ECU {ecu}: Consecutive Frame sin First Frame ({f})")
+                    continue
+                seq = int(f[1], 16)
+                if seq != next_seq:
+                    errors.append(f"ECU {ecu}: secuencia ISO-TP fuera de orden (esperado {next_seq:X}, recibido {seq:X})")
+                    corrupted = True
+                else:
+                    assembled += f[2:]
+                    next_seq = (next_seq + 1) & 0x0F
+            else:
+                if expected_len is None:
+                    payloads.append(f)
+
+        flush_assembled()
+
+    return {"payloads": payloads, "errors": errors}
+
+
+def strip_can_header_and_reassemble(raw: str, expected_rx: str | None = None) -> list[str]:
+    return reassemble_isotp_detailed(raw, expected_rx=expected_rx)["payloads"]
 
 
 def decode_pid_response(pid_hex: str, raw: str) -> Any:

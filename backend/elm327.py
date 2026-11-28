@@ -5,8 +5,11 @@ and clean prompt-delimited framing.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import re
 from typing import Optional
+
+from .obd_protocol import strip_can_header_and_reassemble
 
 
 class ELM327Error(Exception):
@@ -23,6 +26,7 @@ class ELM327Client:
         self.adapter_version: str = ""
         self.protocol_name: str = ""
         self._lock = asyncio.Lock()
+        self._tx_lock = asyncio.Lock()
 
     async def connect(self, host: Optional[str] = None, port: Optional[int] = None, timeout: float = 5.0) -> dict:
         if host:
@@ -141,6 +145,23 @@ class ELM327Client:
         lines = [ln for ln in lines if not ln.startswith("SEARCHING")]
         return "\n".join(lines).strip()
 
+    async def _resync_prompt(self):
+        """On timeout, send CR and drain buffer until '>' so socket does not remain desynchronized."""
+        if not self.writer or not self.reader:
+            return
+        try:
+            self.writer.write(b"\r")
+            await self.writer.drain()
+            await self._read_until_prompt(0.5)
+        except Exception:
+            await self._flush_rx()
+
+    @staticmethod
+    def _is_nrc78_response(cleaned: str) -> bool:
+        """Detect UDS 7F <SID> 78 (ResponsePending) even when CAN frames are 8-byte padded."""
+        payloads = strip_can_header_and_reassemble(cleaned)
+        return any(len(p) >= 6 and p.startswith("7F") and p[4:6] == "78" for p in payloads)
+
     async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
         if not self.connected or not self.reader or not self.writer:
             raise ELM327Error("Scanner no conectado")
@@ -155,25 +176,42 @@ class ELM327Client:
                 raw_text = await self._read_until_prompt(timeout)
                 cleaned = self._clean_response(raw_text, clean_cmd)
 
-                # Handle UDS 7F <SID> 78 (ResponsePending) if adapter returned early without full reply
-                compact = cleaned.replace(" ", "").upper()
-                if re.search(r"7F[0-9A-F]{2}78", compact) and len(compact) <= 16:
-                    try:
-                        extra_text = await self._read_until_prompt(5.0)
-                        extra_cleaned = self._clean_response(extra_text, clean_cmd)
-                        if extra_cleaned:
-                            cleaned = extra_cleaned
-                    except asyncio.TimeoutError:
-                        pass
+                # Bounded loop for UDS 7F <SID> 78 (ResponsePending): up to 5 consecutive 78s (~20s cap)
+                start_ts = asyncio.get_event_loop().time()
+                pending_count = 0
+                while self._is_nrc78_response(cleaned) and pending_count < 5:
+                    if asyncio.get_event_loop().time() - start_ts >= 20.0:
+                        break
+                    pending_count += 1
+                    extra_text = await self._read_until_prompt(5.0)
+                    extra_cleaned = self._clean_response(extra_text, clean_cmd)
+                    if extra_cleaned:
+                        cleaned = extra_cleaned
+                    else:
+                        break
 
                 return cleaned
             except asyncio.TimeoutError:
+                await self._resync_prompt()
                 return "TIMEOUT"
             except ELM327Error:
                 raise
             except Exception as e:
                 self.connected = False
                 raise ELM327Error(f"Error de comunicación TCP: {e}")
+
+    @asynccontextmanager
+    async def can_transaction(self, tx_id: str, rx_id: Optional[str] = None):
+        """Serialize a multi-step CAN transaction and always restore 7DF default headers in finally."""
+        async with self._tx_lock:
+            await self.set_can_target(tx_id, rx_id)
+            try:
+                yield
+            finally:
+                try:
+                    await self.reset_can_target()
+                except Exception:
+                    pass
 
     async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None):
         """Configure ELM327 TX header, RX filter, and ISO-TP flow control for UDS module queries."""
