@@ -158,3 +158,29 @@ def test_inspect_srs_deep_early_stop_skips_remaining_candidates():
     target_txs = {t[0] for t in probed_targets}
     assert "770" not in target_txs, "Should NOT have probed 770/778 after 752/772 confirmed session"
     assert "768" not in target_txs, "Should NOT have probed 768/76C after 752/772 confirmed session"
+
+
+def test_real_nrc78_plus_5902_decodes_b0010_13_with_mask_09():
+    """Regression test with REAL capture from Nissan Kicks 2022 Bosch ACU 0285015638:
+    772037F1978 (NRC ResponsePending) followed by 7720759020980101308 (59 02 09 80 10 13 08).
+    Must decode B0010-13 with availability_mask=0x09 and status=0x08 (ConfirmedDTC, NOT TestFailed)."""
+    raw = "772037F1978\n7720759020980101308"
+    dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx="772")
+    assert avail_mask == "09", f"Expected availability mask '09', got '{avail_mask}'"
+    assert len(dtcs) == 1
+    dtc = dtcs[0]
+    assert dtc["code"] == "B0010-13"
+    assert dtc["confirmed"] is True
+    assert dtc["test_failed"] is False  # status 0x08 & mask 0x09 = 0x08; bit 0 is off
+    assert dtc["status_hex"] == "0x08"
+
+
+def test_nrc78_filtered_from_isotp_reassembly():
+    """The NRC78 single frame (03 7F 19 78) must be filtered out during ISO-TP reassembly
+    so it doesn't appear as a spurious payload alongside the real 59 02 response."""
+    from backend.obd_protocol import strip_can_header_and_reassemble
+    raw = "772037F1978\n7720759020980101308"
+    payloads = strip_can_header_and_reassemble(raw, expected_rx="772")
+    # 7F1978 must NOT be in payloads; only 59020980101308 should be
+    assert not any("7F1978" in p for p in payloads), f"NRC78 frame leaked into payloads: {payloads}"
+    assert any("590209" in p for p in payloads), f"Expected 59 02 payload not found: {payloads}"

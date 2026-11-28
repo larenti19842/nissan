@@ -479,7 +479,8 @@ async def probe_and_read_module(client: ELM327Client, mod: dict) -> dict:
         await client.set_can_target(tx, rx)
         try:
             await _enter_extended_session(client, expected_rx=rx)
-            for sub in ("1902FF", "190209", "190208"):
+            # Try 190209 first: matches the real availability mask (0x09) of Bosch ACU 0285015638
+            for sub in ("190209", "1902FF", "190208"):
                 raw = await client.send_command(sub, timeout=2.5)
                 last_raw = raw
                 if client.is_error_response(raw):
@@ -620,7 +621,8 @@ async def monitor_srs_live_once(
                         await asyncio.sleep(0.3)
                         await client.send_command("3E00", timeout=1.5)
                     await _enter_extended_session(client, expected_rx=cand_rx)
-                    for sub in ("1902FF", "190209", "190208"):
+                    # Try 190209 first: matches the real availability mask (0x09) of Bosch ACU 0285015638
+                    for sub in ("190209", "1902FF", "190208"):
                         raw = await client.send_command(sub, timeout=4.5)
                         if client.is_error_response(raw):
                             continue
@@ -752,7 +754,8 @@ async def inspect_srs_deep(
 
         async def _try_19_02(cand_rx: str, attempt_log: dict, label_prefix: str = "") -> bool:
             nonlocal raw_dtc, dtcs, avail_mask
-            for sub in ("1902FF", "190209", "190208"):
+            # Try 190209 first: matches the real availability mask (0x09) of Bosch ACU 0285015638
+            for sub in ("190209", "1902FF", "190208"):
                 raw = await client.send_command(sub, timeout=5.5)
                 attempt_log["responses"].append({"sub": f"{label_prefix}{sub}", "raw": raw[:120] if raw else ""})
                 if client.is_error_response(raw):

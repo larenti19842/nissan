@@ -150,7 +150,7 @@ def test_can_transaction_restores_header_on_exception():
             async with client.can_transaction("752", "772"):
                 raise RuntimeError("boom")
 
-        assert client.writer.written[-3:] == ["ATFCSM0", "ATAR", "ATSH7DF"]
+        assert client.writer.written[-4:] == ["ATFCSM0", "ATAR", "ATAT1", "ATSH7DF"]
 
     asyncio.run(run())
 
@@ -176,5 +176,33 @@ def test_timeout_resync_idle_uses_at_not_bare_cr():
         assert "AT" in client.writer.written
         resp2 = await client.send_command("ATRV", timeout=0.5)
         assert resp2 == "14.3V"
+
+    asyncio.run(run())
+
+
+def test_nrc78_followed_by_positive_in_same_buffer_no_extra_wait():
+    """Real case: 772037F1978\\n7720759020980101308 must NOT trigger extra NRC78 wait
+    and must return the full cleaned response including the 59 02 positive response."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == "190209":
+                # Real SRS Bosch response: NRC78 followed by positive 59 02 in same buffer
+                reader.push("772037F1978\r\n7720759020980101308\r\n>")
+
+        writer = FakeStreamWriter(on_write)
+        client.reader = reader
+        client.writer = writer
+        client.connected = True
+
+        resp = await client.send_command("190209", timeout=3.0)
+        # Must NOT be TIMEOUT — the full response arrived with the prompt
+        assert "TIMEOUT" not in resp
+        # Must contain the positive 59 02 response
+        assert "7720759020980101308" in resp
+        # Verify _is_nrc78_response returns False for this combined buffer
+        assert not ELM327Client._is_nrc78_response(resp)
 
     asyncio.run(run())

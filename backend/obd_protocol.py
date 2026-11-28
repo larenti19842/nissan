@@ -260,6 +260,11 @@ def reassemble_isotp_detailed(raw: str, expected_rx: str | None = None) -> dict:
             corrupted = False
 
         for f in frames:
+            # Filter out NRC 7F xx 78 (ResponsePending) intermediate frames with or without padding
+            if len(f) >= 6 and f[:2] == "03" and f[2:4] == "7F" and f[6:8] == "78":
+                continue  # skip padded single-frame NRC78 (e.g. "037F197800000000")
+            if len(f) >= 6 and f[:2] == "7F" and f[4:6] == "78":
+                continue  # skip raw NRC78 payload already stripped of CAN header
             pci_type = f[0] if f else ""
             if pci_type == "0" and len(f) >= 2:
                 flush_assembled()

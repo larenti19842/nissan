@@ -417,8 +417,20 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         res["ignition_state"] = ign
         resolved_vin = ecm_vin or state.vin
         res["ecm_vin"] = resolved_vin
+        raw_vin_val = raw_ecm_vin or state.raw_vin_resp or "NO_ATTEMPT"
         if not resolved_vin:
-            res["raw_ecm_vin"] = raw_ecm_vin or state.raw_vin_resp or "NO_ATTEMPT"
+            # Check if ECM returned 0902 response with 17 null bytes (VIN not programmed)
+            if "490201" in raw_vin_val.replace(" ", "").upper():
+                hex_after = raw_vin_val.replace(" ", "").upper()
+                idx = hex_after.find("490201")
+                vin_hex = hex_after[idx + 6:]
+                if all(c == "0" for c in vin_hex[:34]):  # 17 bytes = 34 hex chars of 0x00
+                    res["ecm_vin"] = "No grabado en ECM (0902=0x00)"
+                    res["raw_ecm_vin"] = raw_vin_val
+                else:
+                    res["raw_ecm_vin"] = raw_vin_val
+            else:
+                res["raw_ecm_vin"] = raw_vin_val
         return res
 
     if state.mode == "simulator":

@@ -9,8 +9,6 @@ from contextlib import asynccontextmanager
 import re
 from typing import Optional
 
-from .obd_protocol import strip_can_header_and_reassemble
-
 
 class ELM327Error(Exception):
     pass
@@ -168,9 +166,25 @@ class ELM327Client:
 
     @staticmethod
     def _is_nrc78_response(cleaned: str) -> bool:
-        """Detect UDS 7F <SID> 78 (ResponsePending) even when CAN frames are 8-byte padded."""
-        payloads = strip_can_header_and_reassemble(cleaned)
-        return any(len(p) >= 6 and p.startswith("7F") and p[4:6] == "78" for p in payloads)
+        """Detect UDS 7F <SID> 78 (ResponsePending) only when the LAST CAN frame is NRC 78.
+        When a final positive/negative response already arrived after the 7F xx 78 in the
+        same buffer (e.g. '772037F1978\\n7720759020980101308'), return False so we don't
+        enter unnecessary extra waits.
+        Uses raw line inspection (not ISO-TP reassembly) to avoid being affected by NRC78 filters."""
+        lines = [ln.strip().replace(" ", "").upper() for ln in cleaned.splitlines() if ln.strip()]
+        # Find the last line that looks like a CAN frame (starts with 7xx)
+        last_frame = None
+        for ln in reversed(lines):
+            if len(ln) >= 5 and ln[0] == "7" and all(c in "0123456789ABCDEF" for c in ln):
+                last_frame = ln
+                break
+        if not last_frame or len(last_frame) < 9:
+            return False
+        # Extract payload after 3-char CAN ID: check if it's 03 7F xx 78 (with or without padding)
+        payload = last_frame[3:]
+        if len(payload) >= 8 and payload[:2] == "03" and payload[2:4] == "7F" and payload[6:8] == "78":
+            return True
+        return False
 
     async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
         if not self.connected or not self.reader or not self.writer:
@@ -232,12 +246,14 @@ class ELM327Client:
                     pass
 
     async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None, flow_control: bool = True):
-        """Configure ELM327 TX header, RX filter, and ISO-TP flow control for UDS module queries."""
+        """Configure ELM327 TX header, RX filter, ISO-TP flow control, and disable adaptive timing for UDS module queries."""
         await self.send_command(f"ATSH{tx_id}", timeout=1.0)
         if rx_id:
             await self.send_command(f"ATCRA{rx_id}", timeout=1.0)
         else:
             await self.send_command("ATAR", timeout=1.0)
+        # Disable adaptive timing so the ELM327 waits the full ATSTFF (~1.02s) after NRC 7F xx 78
+        await self.send_command("ATAT0", timeout=1.0)
         if flow_control:
             # Explicit Flow Control so multi-frame UDS responses work cleanly on most adapters
             await self.send_command(f"ATFCSH{tx_id}", timeout=1.0)
@@ -248,9 +264,10 @@ class ELM327Client:
             await self.send_command("ATFCSM0", timeout=1.0)
 
     async def reset_can_target(self):
-        """Restore default OBD-II broadcast header (7DF) and automatic RX filtering."""
+        """Restore default OBD-II broadcast header (7DF), automatic RX filtering, and adaptive timing."""
         await self.send_command("ATFCSM0", timeout=1.0)
         await self.send_command("ATAR", timeout=1.0)
+        await self.send_command("ATAT1", timeout=1.0)
         await self.send_command("ATSH7DF", timeout=1.0)
 
     @staticmethod
