@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from .diagnostics import run_automated_diagnostics
 from .diff_tool import capture_to_csv, diff_hex_records
 from .elm327 import ELM327Client, ELM327Error
+from .report_builder import build_forensic_txt_report
 from .nissan_uds import (
     NISSAN_MODULES,
     clear_module_dtcs_uds,
@@ -54,6 +55,7 @@ class AppState:
         self._slow_counter: int = 0
         self.raw_target: Optional[tuple[str, Optional[str]]] = None
         self.last_srs_capture: Optional[dict] = None
+        self.telemetry_paused: bool = False
 
 
 state = AppState()
@@ -354,6 +356,32 @@ class DiffRequest(BaseModel):
     hex_b: str
 
 
+class TelemetryPauseRequest(BaseModel):
+    paused: bool
+
+
+class ReportRequest(BaseModel):
+    wiggle_summary: Optional[dict] = None
+
+
+@app.post("/api/telemetry/pause")
+async def set_telemetry_pause(req: TelemetryPauseRequest):
+    state.telemetry_paused = req.paused
+    return {"telemetry_paused": state.telemetry_paused}
+
+
+@app.post("/api/nissan/srs/report")
+async def generate_srs_report(req: ReportRequest):
+    if not state.last_srs_capture:
+        raise HTTPException(status_code=404, detail="No hay captura SRS reciente. Ejecuta 'Inspección Profunda SRS' primero.")
+    txt = build_forensic_txt_report(state.last_srs_capture, wiggle_summary=req.wiggle_summary)
+    return PlainTextResponse(
+        content=txt,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=constancia_forense_srs_kicks.txt"},
+    )
+
+
 @app.post("/api/nissan/srs/deep-inspect")
 async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
     if state.mode == "disconnected":
@@ -513,7 +541,7 @@ async def telemetry_ws(websocket: WebSocket):
                 await asyncio.sleep(1.0)
                 continue
 
-            if state.busy_exclusive.locked():
+            if state.busy_exclusive.locked() or state.telemetry_paused:
                 await asyncio.sleep(0.25)
                 continue
 

@@ -86,7 +86,7 @@ $("btnConnect").addEventListener("click", async () => {
 });
 
 $("btnDisconnect").addEventListener("click", async () => {
-  stopSrsMonitor();
+  await stopSrsMonitor();
   await api("/api/disconnect", { method: "POST" });
   if (ws) ws.close();
   const status = await api("/api/status");
@@ -341,10 +341,86 @@ $("btnScanModules").addEventListener("click", async () => {
   }
 });
 
-// --- SRS Live Monitor (B0010-13 Wiggle Test) ---
+// --- SRS Live Monitor (B0010-13 Sequential Poll + Timeline) ---
+let srsMonActive = false;
 let srsMonTimer = null;
+let srsMonErrors = 0;
 let srsTargetTx = null;
 let srsTargetRx = null;
+let srsTimeline = [];
+let srsEvents = [];
+
+function getWiggleSummary() {
+  if (!srsTimeline.length) return null;
+  let transitions = 0;
+  for (let i = 1; i < srsTimeline.length; i++) {
+    if (srsTimeline[i].testFailed !== srsTimeline[i - 1].testFailed) transitions++;
+  }
+  const anyFail = srsTimeline.some((p) => p.testFailed);
+  const allFail = srsTimeline.every((p) => p.testFailed);
+  let classification = "Circuito OK constante";
+  if (transitions > 0) classification = `Intermitente (${transitions} transición/es)`;
+  else if (allFail && anyFail) classification = "Activa constante (TestFailed = 1)";
+  return {
+    samples: srsTimeline.length,
+    transitions,
+    classification,
+    events: srsEvents,
+  };
+}
+
+function drawSrsTimeline() {
+  const wrap = $("srsTimelineWrap");
+  if (!srsTimeline.length) return;
+  wrap.classList.remove("hidden");
+
+  const sum = getWiggleSummary();
+  const badge = $("srsClassificationBadge");
+  badge.className = "badge " + (sum.transitions > 0 ? "fault" : sum.classification.includes("Activa") ? "fault" : "ok");
+  badge.textContent = sum.classification;
+  $("srsTimelineStats").textContent = `Muestras: ${sum.samples} · Eventos: ${sum.events.length}`;
+
+  const canvas = $("srsTimelineChart");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = "#1b2434";
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.25);
+  ctx.lineTo(w, h * 0.25);
+  ctx.moveTo(0, h * 0.75);
+  ctx.lineTo(w, h * 0.75);
+  ctx.stroke();
+
+  const pts = srsTimeline.slice(-60);
+  const offsetIdx = Math.max(0, srsTimeline.length - pts.length);
+  if (pts.length > 0) {
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = pts.length === 1 ? w / 2 : (i / (pts.length - 1)) * (w - 20) + 10;
+      const y = p.testFailed ? h * 0.25 : h * 0.75;
+      if (i === 0) ctx.moveTo(x, y);
+      else {
+        ctx.lineTo(x, pts[i - 1].testFailed ? h * 0.25 : h * 0.75);
+        ctx.lineTo(x, y);
+      }
+      if (p.event) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(x - 1, 5, 2, h - 10);
+      }
+    });
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#8b9bb4";
+  ctx.font = "11px Segoe UI";
+  ctx.fillText("1 = Falla ACTIVA (TestFailed)", 10, 16);
+  ctx.fillText("0 = Circuito OK", 10, h - 8);
+}
 
 function renderSrsMonitorState(res) {
   const banner = $("srsMonStatus");
@@ -357,6 +433,15 @@ function renderSrsMonitorState(res) {
     details.innerHTML = "";
     return;
   }
+
+  const anyActive = (res.dtcs || []).some((d) => d.test_failed);
+  srsTimeline.push({
+    ts: new Date().toLocaleTimeString("es-AR"),
+    testFailed: anyActive,
+    rawStatus: (res.dtcs[0] && res.dtcs[0].status_hex) || "0x00",
+    event: null,
+  });
+  drawSrsTimeline();
 
   if (res.dtcs.length === 0) {
     banner.classList.add("circuit-ok");
@@ -384,25 +469,38 @@ function renderSrsMonitorState(res) {
     .join("");
 }
 
-async function pollSrsMonitorOnce() {
+async function pollSrsMonitorLoop() {
+  if (!srsMonActive) return;
   try {
     const qs = srsTargetTx && srsTargetRx ? `?tx=${srsTargetTx}&rx=${srsTargetRx}` : "";
     const res = await api(`/api/nissan/srs/monitor${qs}`);
+    srsMonErrors = 0;
     renderSrsMonitorState(res);
   } catch (err) {
-    $("srsMonStatus").className = "srs-mon-banner active-fault";
-    $("srsMonStatus").textContent = `Error en monitor SRS: ${err.message}`;
-    stopSrsMonitor();
+    srsMonErrors++;
+    if (srsMonErrors >= 3) {
+      $("srsMonStatus").className = "srs-mon-banner active-fault";
+      $("srsMonStatus").textContent = `Monitor SRS detenido tras 3 errores consecutivos: ${err.message}`;
+      await stopSrsMonitor();
+      return;
+    }
+  }
+  if (srsMonActive) {
+    srsMonTimer = setTimeout(pollSrsMonitorLoop, 1200);
   }
 }
 
-function stopSrsMonitor() {
+async function stopSrsMonitor() {
+  srsMonActive = false;
   if (srsMonTimer) {
-    clearInterval(srsMonTimer);
+    clearTimeout(srsMonTimer);
     srsMonTimer = null;
   }
   $("btnStartSrsMon").classList.remove("hidden");
   $("btnStopSrsMon").classList.add("hidden");
+  try {
+    await api("/api/telemetry/pause", { method: "POST", body: JSON.stringify({ paused: false }) });
+  } catch (_) {}
 }
 
 $("btnStartSrsMon").addEventListener("click", async () => {
@@ -410,16 +508,33 @@ $("btnStartSrsMon").addEventListener("click", async () => {
     alert("Debes confirmar el aviso de seguridad física SRS (casilla roja arriba) antes de iniciar el Monitor SRS.");
     return;
   }
+  srsTimeline = [];
+  srsEvents = [];
+  srsMonErrors = 0;
+  srsMonActive = true;
   $("btnStartSrsMon").classList.add("hidden");
   $("btnStopSrsMon").classList.remove("hidden");
-  await pollSrsMonitorOnce();
-  srsMonTimer = setInterval(pollSrsMonitorOnce, 1200);
+  try {
+    await api("/api/telemetry/pause", { method: "POST", body: JSON.stringify({ paused: true }) });
+  } catch (_) {}
+  await pollSrsMonitorLoop();
 });
 
-$("btnStopSrsMon").addEventListener("click", () => {
-  stopSrsMonitor();
+$("btnStopSrsMon").addEventListener("click", async () => {
+  await stopSrsMonitor();
   $("srsMonStatus").className = "srs-mon-banner idle";
-  $("srsMonStatus").textContent = "Monitor SRS detenido.";
+  $("srsMonStatus").textContent = "Monitor SRS detenido (telemetría OBD-II reanudada).";
+});
+
+document.querySelectorAll(".btn-srs-event").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const label = btn.dataset.ev;
+    const last = srsTimeline[srsTimeline.length - 1];
+    const tf = last ? last.testFailed : null;
+    if (last) last.event = label;
+    srsEvents.push({ ts: new Date().toLocaleTimeString("es-AR"), label, test_failed: tf });
+    drawSrsTimeline();
+  });
 });
 
 window.selectSrsTarget = async (tx, rx) => {
@@ -507,6 +622,7 @@ $("btnDeepSrs").addEventListener("click", async () => {
       ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);background:var(--surface-2);padding:10px;border-radius:8px;border:1px solid var(--border);">
           <div><b>19 0A — Máscara de bits soportados:</b> <code>${sup.availability_mask_hex}</code> (${(sup.supported_status_bits || []).join(", ")})</div>
           <div><b>DTCs soportados en SRS:</b> ${sup.supported_dtc_count ?? "—"} · <b>B0011 (Etapa 2) presente en tabla:</b> ${(sup.b0011_entries || []).length ? sup.b0011_entries.map((x) => `${x.code} (${x.status_hex})`).join(", ") : "No reportado"}</div>
+          <div><b>19 03 — Índice Snapshots:</b> ${(res.snapshot_index || []).length ? res.snapshot_index.map((s) => `${s.code} (Rec ${s.record_num})`).join(", ") : "Sin registros"}</div>
          </div>`
       : "";
 
@@ -556,45 +672,22 @@ $("btnExportSrsReport").addEventListener("click", async () => {
     alert("Conecta el scanner y ejecuta primero la Inspección Profunda SRS.");
     return;
   }
-  const sup = r.supported_info || {};
-  const lines = [
-    "================================================================",
-    "CONSTANCIA TÉCNICA FORENSE SRS / AIRBAG — NISSAN KICKS 2022 MT",
-    "================================================================",
-    `Fecha y hora captura: ${r.timestamp || new Date().toLocaleString("es-AR")}`,
-    `VIN Vehículo (OBD): ${$("infoVin").textContent}`,
-    `Módulo SRS CAN: TX ${r.tx} / RX ${r.rx} (Sesión ${r.session_used || "10 03"})`,
-    `Máscara de Estado (19 02 / 19 0A): ${r.availability_mask || sup.availability_mask_hex || "—"}`,
-    "",
-    "--- IDENTIFICACIÓN DE CENTRAL SRS (UDS 0x22 F1xx) ---",
-    ...(r.ecu_info || []).map((i) => `${i.did} | ${i.label}: ${i.value} (hex: ${i.hex})`),
-    "",
-    "--- CÓDIGOS DE FALLA DETECTADOS (UDS 0x19) ---",
-    ...(r.dtcs || []).flatMap((d) => [
-      `Código: ${d.code}`,
-      `Descripción: ${d.description}`,
-      `Estado: ${d.status_text} (${d.status_hex})`,
-      `Trama cruda 19 04 (Snapshot): ${d.snapshot_raw || "No disponible"}`,
-      `Trama cruda 19 06 (Extended Data): ${d.extended_raw || "No disponible"}`,
-      "",
-    ]),
-    "--- EVIDENCIA CRUDA ADICIONAL (19 02 / 19 0A / 19 03) ---",
-    `Raw 19 02: ${r.raw_dtc || "—"}`,
-    `Raw 19 0A: ${r.raw_19_0a || "—"}`,
-    `Raw 19 03: ${r.raw_19_03 || "—"}`,
-    "",
-    "--- SOLICITUD TÉCNICA PARA CONCESIONARIO / TALLER OFICIAL ---",
-    "1. Dejar constancia escrita del código B0010(13) y de su reincidencia tras la intervención anterior.",
-    "2. Entregar copia de la orden de reparación previa (qué pieza/conector se intervino).",
-    "3. Diagnosticar circuito del airbag frontal del acompañante (Etapa 1): conector amarillo detrás de la guantera, retención de pines y traba CPA, arnés hasta central SRS bajo procedimiento de seguridad Nissan (batería desconectada >= 3-10 min).",
-    "4. Aislar falla con simulador calibrado (~2.0-2.2 Ohm) si corresponde (nunca medir con multímetro directo sobre el inflador).",
-    "5. Borrar código solo después de reparar la causa física y verificar en múltiples ciclos de contacto + prueba de ruta.",
-  ];
-  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `constancia_forense_srs_kicks_${Date.now()}.txt`;
-  a.click();
+  try {
+    const res = await fetch("/api/nissan/srs/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wiggle_summary: getWiggleSummary() }),
+    });
+    if (!res.ok) throw new Error("Error generando constancia");
+    const txt = await res.text();
+    const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `constancia_forense_srs_kicks_${Date.now()}.txt`;
+    a.click();
+  } catch (err) {
+    alert(err.message);
+  }
 });
 
 $("btnExportSrsJson").addEventListener("click", async () => {
