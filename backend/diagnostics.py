@@ -128,7 +128,13 @@ def run_automated_diagnostics(live: dict, obd_dtcs: dict, modules: list[dict]) -
             score -= 20 if mod["id"] == "SRS" else 10
             extra = ""
             if mod["id"] == "SRS":
-                extra = " Nota Airbag: Si hay falla física (ej. cinta espiral/clockspring del volante o ficha bajo el asiento), borrar el DTC no mantendrá la luz apagada hasta reparar el contacto."
+                base_code = d.get("base_code", "")
+                if base_code in ("B0010", "B0011"):
+                    extra = " Nota Airbag Acompañante: circuito del airbag frontal del pasajero (tablero/detrás de la guantera). Si está activo, borrar el DTC no mantendrá la luz apagada; revisar conector amarillo/CPA y arnés (batería desconectada 3–10 min)."
+                elif base_code in ("B0001", "B0002", "B1049", "B1054"):
+                    extra = " Nota Airbag Conductor: revisar cinta espiral (clockspring) y conectores bajo columna de dirección (batería desconectada 3–10 min)."
+                else:
+                    extra = " Nota Airbag: si existe falla física activa, borrar el DTC no mantendrá la luz apagada hasta reparar el circuito."
             findings.append({
                 "area": mod["name"],
                 "severity": sev,

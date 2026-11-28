@@ -1,3 +1,4 @@
+from backend.diagnostics import run_automated_diagnostics
 from backend.diff_tool import capture_to_csv, diff_hex_records
 from backend.report_builder import build_forensic_txt_report
 
@@ -48,3 +49,13 @@ def test_capture_to_csv_and_txt_report():
     assert "COINCIDE" in txt
     assert "Intermitente (2 transición/es)" in txt
     assert "[VERIFICADO]" in txt and "[NO VERIFICADO]" in txt
+
+
+def test_diagnostics_gives_b0010_specific_guidance():
+    rep = run_automated_diagnostics(
+        {"ecu_voltage": 12.5, "rpm": 0, "coolant_temp": 30, "stft_b1": 0.0, "ltft_b1": 0.0},
+        {"stored": [], "pending": []},
+        [{"id": "SRS", "name": "SRS / Airbag (ACU)", "dtcs": [{"code": "B0010-13", "base_code": "B0010", "description": "Airbag acompañante", "status_text": "Activo"}]}],
+    )
+    srs_finding = next(f for f in rep["findings"] if "B0010-13" in f["title"])
+    assert "guantera" in srs_finding["detail"] and "clockspring" not in srs_finding["detail"].lower()
