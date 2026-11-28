@@ -1,0 +1,54 @@
+import asyncio
+from backend.nissan_uds import (
+    _enter_extended_session,
+    _parse_19_04_snapshot,
+    _parse_19_06_extended_data,
+    parse_19_03_snapshot_ids,
+    parse_19_0a_supported_dtcs,
+    parse_uds_19_02_dtcs,
+)
+
+
+def test_parse_19_02_multiple_dtcs_and_all_8_status_bits():
+    # Two DTCs: B0010-13 (status 0xFF) + B0011-1A (status 0x24 = Pending + TestFailedSinceLastClear)
+    raw = "772100B5902FF801013FF\n7722180111A24AAAAAA"
+    dtcs, mask = parse_uds_19_02_dtcs(raw, expected_rx="772")
+    assert mask == "FF"
+    assert len(dtcs) == 2
+    assert dtcs[0]["code"] == "B0010-13"
+    assert len(dtcs[0]["status_bits"]) == 8
+    assert dtcs[1]["code"] == "B0011-1A"
+    assert "PendingDTC" in dtcs[1]["status_bits"]
+    assert "TestFailedSinceLastClear" in dtcs[1]["status_bits"]
+
+
+def test_parse_19_0a_19_03_19_04_19_06():
+    sup = parse_19_0a_supported_dtcs("772100B590AFF801013\n772218980111300", expected_rx="772")
+    assert sup["availability_mask_hex"] == "0xFF"
+    assert len(sup["b0010_entries"]) == 1 and len(sup["b0011_entries"]) == 1
+
+    sids = parse_19_03_snapshot_ids("77206590380101301", expected_rx="772")
+    assert sids == [{"code": "B0010-13", "dtc_hex": "801013", "record_num": "0x01"}]
+
+    snap = _parse_19_04_snapshot("772100A590480101389\n772210101F190", expected_rx="772")
+    assert snap[0]["record_num"] == "0x01" and snap[0]["num_dids"] == 1 and snap[0]["first_did_hint"] == "F190"
+
+    ext = _parse_19_06_extended_data("7721008590680101389\n772210107", expected_rx="772")
+    assert ext[0]["record"] == "0x01" and ext[0]["first_byte_dec"] == 7
+
+
+def test_enter_extended_session_fallback_to_10_c0():
+    class MockClient:
+        @staticmethod
+        def is_error_response(_r):
+            return False
+
+        async def send_command(self, cmd, timeout=1.5):
+            if cmd == "1003":
+                return "772037F1012AAAAAAAA"  # SubFunctionNotSupported
+            if cmd == "10C0":
+                return "7720250C0AAAAAAAAAA"
+            return "NO DATA"
+
+    sub = asyncio.run(_enter_extended_session(MockClient(), expected_rx="772"))
+    assert sub == "C0"

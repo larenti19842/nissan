@@ -351,6 +351,14 @@ async def srs_sim_toggle():
     return state.sim.toggle_srs_fault_state()
 
 
+@app.post("/api/nissan/srs/sim-scenario")
+async def srs_sim_scenario(scenario: Optional[str] = None):
+    if state.mode != "simulator":
+        raise HTTPException(status_code=400, detail="Solo disponible en Modo Simulador")
+    state.sim.srs_clear_scenario = scenario
+    return {"scenario": state.sim.srs_clear_scenario}
+
+
 class DiffRequest(BaseModel):
     hex_a: str
     hex_b: str

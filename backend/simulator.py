@@ -13,6 +13,7 @@ class NissanKicksSimulator:
         self.start_time = time.time()
         self.engine_running = True
         self.srs_active_fault = True
+        self.srs_clear_scenario: str | None = None  # None | "nrc_22" | "nrc_33" | "nrc_78_ok"
         self.sim_dtcs = {
             "ECM": [
                 {
@@ -183,6 +184,44 @@ class NissanKicksSimulator:
     def clear_module(self, module_id: str) -> dict:
         if module_id not in self.sim_dtcs:
             return {"success": False, "message": f"Módulo desconocido: {module_id}"}
+        if module_id == "SRS" and self.srs_clear_scenario:
+            from .nissan_uds import UDS_NRC_ES
+            from .obd_protocol import strip_can_header_and_reassemble
+
+            scen = self.srs_clear_scenario
+            if scen == "nrc_22":
+                raw = "772037F1422AAAAAAAA"
+                return {
+                    "success": False,
+                    "module": "SRS",
+                    "tx": "752",
+                    "rx": "772",
+                    "raw": raw,
+                    "message": f"[SIMULADOR] SRS rechazó borrado: {UDS_NRC_ES['22']}",
+                }
+            if scen == "nrc_33":
+                raw = "772037F1433AAAAAAAA"
+                return {
+                    "success": False,
+                    "module": "SRS",
+                    "tx": "752",
+                    "rx": "772",
+                    "raw": raw,
+                    "message": f"[SIMULADOR] SRS rechazó borrado: {UDS_NRC_ES['33']}",
+                }
+            if scen == "nrc_78_ok":
+                raw = "772037F1478AAAAAAAA\n7720154AAAAAAAAAAAA"
+                payloads = strip_can_header_and_reassemble(raw, expected_rx="772")
+                if any("54" in p for p in payloads):
+                    self.sim_dtcs["SRS"] = []
+                    return {
+                        "success": True,
+                        "module": "SRS",
+                        "tx": "752",
+                        "rx": "772",
+                        "raw": raw,
+                        "message": "[SIMULADOR] SRS respondió 7F 14 78 (ResponsePending) seguido de 0x54. Códigos borrados.",
+                    }
         self.sim_dtcs[module_id] = []
         return {
             "success": True,

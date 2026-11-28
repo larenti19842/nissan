@@ -1,0 +1,103 @@
+import asyncio
+import pytest
+from backend.elm327 import ELM327Client
+
+
+class FakeStreamWriter:
+    def __init__(self, on_write):
+        self.written = []
+        self.on_write = on_write
+
+    def write(self, data: bytes):
+        cmd = data.decode("ascii").strip()
+        self.written.append(cmd)
+        self.on_write(cmd)
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        pass
+
+    async def wait_closed(self):
+        pass
+
+
+class FakeStreamReader:
+    def __init__(self):
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+
+    def push(self, text: str):
+        self.queue.put_nowait(text.encode("ascii"))
+
+    async def read(self, _n: int) -> bytes:
+        return await self.queue.get()
+
+
+def test_nrc78_padded_single_and_multiple_pending():
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == "14FFFFFF":
+                # Two consecutive padded 7F 14 78 (>16 chars!) followed by positive 54
+                reader.push("772037F1478AAAAAAAA\r>")
+                reader.push("772037F1478AAAAAAAA\r>")
+                reader.push("7720154AAAAAAAAAAAA\r>")
+
+        writer = FakeStreamWriter(on_write)
+        client.reader = reader
+        client.writer = writer
+        client.connected = True
+
+        resp = await client.send_command("14FFFFFF", timeout=1.0)
+        assert "7720154" in resp
+
+    asyncio.run(run())
+
+
+def test_timeout_triggers_prompt_resync():
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == "":
+                # Resync CR returns '>'
+                reader.push("\r>")
+            elif cmd == "ATRV":
+                reader.push("12.5V\r>")
+
+        writer = FakeStreamWriter(on_write)
+        client.reader = reader
+        client.writer = writer
+        client.connected = True
+
+        resp1 = await client.send_command("1902FF", timeout=0.05)
+        assert resp1 == "TIMEOUT"
+        resp2 = await client.send_command("ATRV", timeout=0.5)
+        assert resp2 == "12.5V"
+
+    asyncio.run(run())
+
+
+def test_can_transaction_restores_header_on_exception():
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(_cmd: str):
+            reader.push("OK\r>")
+
+        client.reader = reader
+        client.writer = FakeStreamWriter(on_write)
+        client.connected = True
+
+        with pytest.raises(RuntimeError):
+            async with client.can_transaction("752", "772"):
+                raise RuntimeError("boom")
+
+        assert client.writer.written[-3:] == ["ATFCSM0", "ATAR", "ATSH7DF"]
+
+    asyncio.run(run())
