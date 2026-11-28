@@ -34,3 +34,19 @@ def test_manuals_static_assets_and_mandatory_safety_content():
         "/api/telemetry/pause",
     ):
         assert token in text, f"Missing expected manual reference: {token}"
+
+    # Windows ELM327 Wi-Fi troubleshooting & static IP setup
+    for wifi_token in (
+        "192.168.0.11",
+        "255.255.255.0",
+        "192.168.0.10",
+        "35000",
+        "DHCP",
+        "ncpa.cpl",
+        "Conectar automáticamente",
+        "Firewall",
+        "Red pública",
+        "Test-NetConnection -ComputerName 192.168.0.10 -Port 35000",
+        "TcpTestSucceeded : True",
+    ):
+        assert wifi_token in text, f"Missing Windows Wi-Fi manual content: {wifi_token}"

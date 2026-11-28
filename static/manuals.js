@@ -20,8 +20,8 @@ const MANUAL_SECTIONS = {
   app: [
     {
       id: "app-modos",
-      title: "1. Modos de operación y conexión segura",
-      keywords: "simulador wifi elm327 192.168.0.10 35000 koeo conectar desconectar",
+      title: "1. Modos de operación y Conexión Wi-Fi en Windows (ELM327 económico)",
+      keywords: "simulador wifi elm327 192.168.0.10 192.168.0.11 255.255.255.0 35000 23 koeo conectar desconectar dhcp firewall ncpa.cpl test-netconnection ping v-link wifi_obdii red publica",
       actions: [],
       html: `
         <p>La barra superior ofrece dos modos en el selector <code>Modo de conexión</code>:</p>
@@ -29,12 +29,54 @@ const MANUAL_SECTIONS = {
           <li><b>Simulador Kicks 2022:</b> Permite practicar todas las pantallas en tu PC sin estar en el auto. Incluye <code>B0010-13</code> simulado y botones de prueba (<code>Simular Ficha OK / Falla</code>).</li>
           <li><b>ELM327 WiFi (Auto Real):</b> Se conecta por TCP al adaptador en <code>192.168.0.10</code> puerto <code>35000</code> (configurables).</li>
         </ul>
+
+        <h4>Secuencia exacta de conexión offline (4 pasos con verificación)</h4>
         <ol>
-          <li>Enchufa el scanner ELM327 en el puerto OBD-II del Nissan Kicks 2022.</li>
-          <li>Pon la llave en <b>KOEO (Contacto ON, motor apagado)</b>. El motor detenido y la batería &gt; <code>11.8 V</code> son condición habitual para UDS.</li>
-          <li>Conecta el WiFi de la notebook/celular a la red del scanner (ej. <code>WiFi_OBDII</code>).</li>
-          <li>En la app, elige <b>ELM327 WiFi (Auto Real)</b> y presiona <b>Conectar</b>.</li>
+          <li>Enchufa el ELM327 al puerto OBD-II del Kicks y pon contacto en <b>KOEO (Contacto ON, motor apagado)</b>.<br/>
+          <i>Verificación:</i> el LED rojo de alimentación del adaptador queda encendido fijo.</li>
+          <li>Conecta el Wi-Fi de Windows a la red del adaptador (<code>WiFi_OBDII</code>, <code>OBDII</code>, <code>V-LINK</code> o similar, usualmente abierta sin clave).<br/>
+          <i>Verificación:</i> Windows muestra <b>"Conectado, sin internet"</b>.</li>
+          <li>Ejecuta <code>start.bat</code> y abre la app local en el navegador (funciona <b>100 % offline</b>, sin necesitar internet).</li>
+          <li>Selecciona modo <b>ELM327 WiFi (Auto Real)</b> (<code>192.168.0.10</code>, puerto <code>35000</code>) y presiona <b>Conectar</b>.<br/>
+          <i>Verificación:</i> la app enlaza y lee tensión de batería coherente (<code>~12.0–12.6 V</code> en contacto).</li>
         </ol>
+
+        <h4>Solución a los 3 problemas típicos en Windows con ELM327 económico</h4>
+        <p><b>A. El adaptador no entrega IP (sin servidor DHCP — el caso más común en clones económicos):</b></p>
+        <p>Configura <b>IP manual por red Wi-Fi</b> en Windows 10/11 (así queda guardada solo para la red del escáner y no rompe el Wi-Fi de casa):</p>
+        <ol>
+          <li>Ve a <b>Configuración → Red e internet → Wi-Fi → Propiedades de la red del ELM327</b>.</li>
+          <li>En <b>Asignación de IP</b>, haz clic en <b>Editar</b> y elige <b>Manual</b>.</li>
+          <li>Activa <b>IPv4</b> y carga exactamente:
+            <ul>
+              <li><b>Dirección IP:</b> <code>192.168.0.11</code></li>
+              <li><b>Máscara de subred (o longitud de prefijo):</b> <code>255.255.255.0</code> (o prefijo <code>24</code>)</li>
+              <li><b>Puerta de enlace:</b> <code>192.168.0.10</code></li>
+              <li><b>DNS:</b> dejar vacío (o <code>192.168.0.10</code> si Windows exige un valor)</li>
+            </ul>
+          </li>
+          <li>Guarda y reconecta al Wi-Fi del escáner.</li>
+        </ol>
+        <p><i>Nota de higiene:</i> si alguien lo configuró desde el Panel de Control viejo (<code>ncpa.cpl</code>) sobre el adaptador general en lugar de por red, recuerda volverlo a <b>Obtener una dirección IP automáticamente (DHCP)</b> al terminar para recuperar internet en casa.</p>
+
+        <p><b>B. Windows te desconecta solo y vuelve al Wi-Fi de tu casa:</b></p>
+        <p>Al detectar <i>"sin internet"</i>, Windows suele saltar automáticamente a la red doméstica si llega señal al garage. Solución: destilda temporalmente <b>Conectar automáticamente</b> en la red Wi-Fi de casa mientras realizas el diagnóstico (y vuelve a tildarla al terminar).</p>
+
+        <p><b>C. Bloqueo del Firewall de Windows (Red pública):</b></p>
+        <p>Windows clasifica la red del ELM327 como <b>Red pública</b>. Si aparece el aviso del Firewall al iniciar la app o conectar, permite el acceso para <b>Python</b> para habilitar tráfico saliente al puerto TCP <code>35000</code>.</p>
+
+        <h4>Comprobación rápida de red antes de usar la app (diagnóstico en 10 segundos)</h4>
+        <p>Comandos opcionales en PowerShell para confirmar enlace de red (sin enviar comandos al auto):</p>
+        <div class="manual-code-wrap">
+          <button type="button" class="btn btn-ghost btn-copy-code" data-copy-target="psNetCheckCode">Copiar comandos</button>
+          <pre id="psNetCheckCode" class="manual-code">ping 192.168.0.10
+Test-NetConnection -ComputerName 192.168.0.10 -Port 35000</pre>
+        </div>
+        <ul>
+          <li><code>ping 192.168.0.10</code> confirma capa IP.</li>
+          <li><code>Test-NetConnection -ComputerName 192.168.0.10 -Port 35000</code> confirma que el puerto TCP del ELM327 responde <code>TcpTestSucceeded : True</code>.</li>
+          <li>Si <code>ping</code> responde pero el puerto <code>35000</code> falla, algunos adaptadores alternativos usan el puerto <code>23</code> (verifica en la etiqueta del dispositivo si aplica).</li>
+        </ul>
       `,
     },
     {
@@ -480,6 +522,19 @@ function initManualsUI() {
         e.preventDefault();
         const target = document.getElementById(lnk.dataset.target);
         if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    bodyEl.querySelectorAll(".btn-copy-code").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pre = document.getElementById(btn.dataset.copyTarget);
+        if (!pre) return;
+        try {
+          await navigator.clipboard.writeText(pre.textContent);
+          const old = btn.textContent;
+          btn.textContent = "Copiado ✓";
+          setTimeout(() => (btn.textContent = old), 1500);
+        } catch (_) {}
       });
     });
   }

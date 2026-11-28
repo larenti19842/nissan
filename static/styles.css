@@ -548,13 +548,36 @@ code {
 .manual-safety-status.ready { color: #86efac; }
 .manual-safety-status.pending { color: #fde68a; }
 
+.manual-code-wrap {
+  position: relative;
+  margin: 8px 0 10px;
+}
+.manual-code {
+  background: #070a10;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: Consolas, monospace;
+  font-size: 12.5px;
+  color: #e6edf7;
+  overflow-x: auto;
+  white-space: pre;
+}
+.btn-copy-code {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
 @media print {
   body { background: #fff !important; color: #111 !important; }
-  .topbar, .tabs, .manuals-toolbar, .manual-index, .btn-manual-jump, #btnResetManualSafety { display: none !important; }
+  .topbar, .tabs, .manuals-toolbar, .manual-index, .btn-manual-jump, #btnResetManualSafety, .btn-copy-code { display: none !important; }
   .tab-panel { display: none !important; }
   #tab-manuals { display: block !important; }
   .manual-layout { display: block !important; }
-  .card, .manual-article, .safety-banner, .danger-box, .safety-check-item {
+  .card, .manual-article, .safety-banner, .danger-box, .safety-check-item, .manual-code {
     background: #fff !important;
     color: #111 !important;
     border: 1px solid #888 !important;
