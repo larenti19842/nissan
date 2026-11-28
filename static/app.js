@@ -597,6 +597,86 @@ $("btnExportSrsReport").addEventListener("click", async () => {
   a.click();
 });
 
+$("btnExportSrsJson").addEventListener("click", async () => {
+  try {
+    const data = await api("/api/nissan/srs/export?fmt=json");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `srs_capture_${Date.now()}.json`;
+    a.click();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+$("btnExportSrsCsv").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/nissan/srs/export?fmt=csv");
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || "Error exportando CSV");
+    }
+    const text = await res.text();
+    const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `srs_capture_${Date.now()}.csv`;
+    a.click();
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+function loadLast1906To(inputId) {
+  if (!lastDeepSrsReport || !lastDeepSrsReport.dtcs || !lastDeepSrsReport.dtcs.length) {
+    alert("Ejecuta primero 'Inspección Profunda SRS'.");
+    return;
+  }
+  const extRaw = lastDeepSrsReport.dtcs[0].extended_raw || lastDeepSrsReport.dtcs[0].snapshot_raw || "";
+  $(inputId).value = extRaw;
+}
+
+$("btnSaveDiffA").addEventListener("click", () => loadLast1906To("diffHexA"));
+$("btnSaveDiffB").addEventListener("click", () => loadLast1906To("diffHexB"));
+
+$("btnRunDiff").addEventListener("click", async () => {
+  const hexA = $("diffHexA").value.trim();
+  const hexB = $("diffHexB").value.trim();
+  if (!hexA || !hexB) {
+    alert("Ingresa ambas cadenas hexadecimales (A y B).");
+    return;
+  }
+  try {
+    const res = await api("/api/nissan/srs/diff", {
+      method: "POST",
+      body: JSON.stringify({ hex_a: hexA, hex_b: hexB }),
+    });
+    const out = $("diffOutput");
+    out.classList.remove("hidden");
+    const rows = (res.rows || [])
+      .map(
+        (r) => `<tr style="${r.changed ? "background:rgba(245,158,11,0.14);" : ""}">
+          <td>${r.offset}</td>
+          <td><code>${r.hex_a}</code></td>
+          <td><code>${r.hex_b}</code></td>
+          <td>${r.dec_a ?? "—"} → ${r.dec_b ?? "—"}</td>
+          <td><b>${r.delta !== null ? (r.delta > 0 ? "+" + r.delta : r.delta) : "—"}</b></td>
+          <td><code>${r.xor_hex}</code> (${(r.changed_bits || []).join(", ") || "sin cambios"})</td>
+        </tr>`
+      )
+      .join("");
+    out.innerHTML = `
+      <p style="margin-top:10px;font-size:12.5px;color:var(--muted);">Longitudes: A=${res.len_a}B, B=${res.len_b}B · Offsets modificados: <b>${res.changed_count}</b></p>
+      <table class="did-table">
+        <thead><tr><th>Offset</th><th>Hex A</th><th>Hex B</th><th>Decimal</th><th>Delta</th><th>XOR / Bits</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
 // --- Service & Resets ---
 $("btnClearMil").addEventListener("click", async () => {
   if (!confirm("¿Confirmas borrar los códigos de Motor (Check Engine Modo 04)?")) return;

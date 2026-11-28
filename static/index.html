@@ -201,10 +201,34 @@
             </div>
             <div class="btn-group">
               <button id="btnDeepSrs" class="btn btn-primary">Inspección Profunda SRS</button>
+              <button id="btnExportSrsJson" class="btn btn-secondary">Exportar Crudo JSON</button>
+              <button id="btnExportSrsCsv" class="btn btn-secondary">Exportar Crudo CSV</button>
               <button id="btnExportSrsReport" class="btn btn-ghost">Exportar Constancia (.txt)</button>
             </div>
           </div>
           <div id="srsDeepOutput" class="hidden"></div>
+        </div>
+
+        <!-- COMPARADOR BYTE A BYTE (DIFF 19 04 / 19 06) -->
+        <div class="card">
+          <h3>Comparador Forense Byte-a-Byte (Diff <code>19 04</code> / <code>19 06</code>)</h3>
+          <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">Pega dos tramas hex crudas (antes/después de mover arnés o tras un ciclo de contacto) para detectar exactamente qué offsets y bits cambiaron, sin suposiciones.</p>
+          <div class="guides-grid">
+            <div>
+              <label style="font-size:12px;color:var(--muted);">Captura A (Hex):</label>
+              <input id="diffHexA" type="text" style="width:100%;font-family:Consolas,monospace;margin-top:4px;" placeholder="Ej: 59 06 80 10 13 89 01 07" />
+            </div>
+            <div>
+              <label style="font-size:12px;color:var(--muted);">Captura B (Hex):</label>
+              <input id="diffHexB" type="text" style="width:100%;font-family:Consolas,monospace;margin-top:4px;" placeholder="Ej: 59 06 80 10 13 88 01 08" />
+            </div>
+          </div>
+          <div class="btn-group" style="margin-top:10px;">
+            <button id="btnSaveDiffA" class="btn btn-ghost">Cargar último 19 06 en A</button>
+            <button id="btnSaveDiffB" class="btn btn-ghost">Cargar último 19 06 en B</button>
+            <button id="btnRunDiff" class="btn btn-primary">Comparar Bytes (Diff)</button>
+          </div>
+          <div id="diffOutput" class="hidden"></div>
         </div>
 
         <div id="obdDtcBox" class="card hidden">

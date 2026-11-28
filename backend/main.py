@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .diagnostics import run_automated_diagnostics
+from .diff_tool import capture_to_csv, diff_hex_records
 from .elm327 import ELM327Client, ELM327Error
 from .nissan_uds import (
     NISSAN_MODULES,
@@ -52,6 +53,7 @@ class AppState:
         self.last_live: dict = {}
         self._slow_counter: int = 0
         self.raw_target: Optional[tuple[str, Optional[str]]] = None
+        self.last_srs_capture: Optional[dict] = None
 
 
 state = AppState()
@@ -347,18 +349,68 @@ async def srs_sim_toggle():
     return state.sim.toggle_srs_fault_state()
 
 
+class DiffRequest(BaseModel):
+    hex_a: str
+    hex_b: str
+
+
 @app.post("/api/nissan/srs/deep-inspect")
 async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
     if state.mode == "disconnected":
         raise HTTPException(status_code=400, detail="Scanner no conectado")
+
+    def _enrich_capture(res: dict, live: dict, ecm_vin: str) -> dict:
+        rpm = live.get("rpm")
+        volt = live.get("ecu_voltage") or live.get("adapter_voltage")
+        if rpm is None:
+            ign = "Contacto ON (sin telemetría reciente)"
+        elif rpm > 300:
+            ign = "Motor en marcha"
+        else:
+            ign = "KOEO (Contacto ON, Motor detenido)"
+        res["battery_voltage"] = volt
+        res["ignition_state"] = ign
+        res["ecm_vin"] = ecm_vin
+        return res
+
     if state.mode == "simulator":
-        return state.sim.inspect_srs_deep()
+        live = state.sim.get_live_data()
+        res = _enrich_capture(state.sim.inspect_srs_deep(), live, state.vin)
+        state.last_srs_capture = res
+        return res
 
     async with state.busy_exclusive:
         try:
-            return await inspect_srs_deep(state.elm, tx=tx, rx=rx)
+            live = dict(state.last_live)
+            if not live:
+                try:
+                    live = await poll_live_once()
+                except Exception:
+                    live = {}
+            res = await inspect_srs_deep(state.elm, tx=tx, rx=rx)
+            res = _enrich_capture(res, live, state.vin)
+            state.last_srs_capture = res
+            return res
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/nissan/srs/export")
+async def export_last_srs_capture(fmt: Literal["json", "csv"] = "json"):
+    if not state.last_srs_capture:
+        raise HTTPException(status_code=404, detail="No hay captura SRS reciente. Ejecuta 'Inspección Profunda SRS' primero.")
+    if fmt == "csv":
+        return PlainTextResponse(
+            content=capture_to_csv(state.last_srs_capture),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=srs_capture.csv"},
+        )
+    return state.last_srs_capture
+
+
+@app.post("/api/nissan/srs/diff")
+async def diff_srs_captures(req: DiffRequest):
+    return diff_hex_records(req.hex_a, req.hex_b)
 
 
 @app.post("/api/diagnostics/auto")
