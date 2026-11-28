@@ -3,6 +3,7 @@ from backend.nissan_uds import (
     _enter_extended_session,
     _parse_19_04_snapshot,
     _parse_19_06_extended_data,
+    parse_19_01_dtc_count,
     parse_19_03_snapshot_ids,
     parse_19_0a_supported_dtcs,
     parse_uds_19_02_dtcs,
@@ -87,3 +88,73 @@ def test_inspect_srs_deep_partial_reachability_when_session_ok_and_1902_fails():
     assert res["session_used"] == "10 03"
     assert any(item["did"] == "F187" and item["value"] == "988205RB0A" for item in res["ecu_info"])
     assert "warning" in res and len(res["debug_attempts"]) == 2
+
+
+def test_parse_19_01_dtc_count_single_dtc():
+    """Parse 59 01 FF 01 00 01 → 1 DTC, format 0x01, mask 0xFF."""
+    raw = "772065901FF010001"
+    info = parse_19_01_dtc_count(raw, expected_rx="772")
+    assert info["availability_mask_hex"] == "0xFF"
+    assert info["dtc_format_hex"] == "0x01"
+    assert info["dtc_count"] == 1
+    assert len(info["supported_status_bits"]) > 0
+
+
+def test_parse_19_01_dtc_count_zero():
+    """Parse 59 01 FF 01 00 00 → 0 DTCs."""
+    raw = "772065901FF010000"
+    info = parse_19_01_dtc_count(raw, expected_rx="772")
+    assert info["dtc_count"] == 0
+
+
+def test_parse_19_01_nrc_returns_empty():
+    """NRC 7F 19 12 should return empty dict."""
+    raw = "772037F1912"
+    info = parse_19_01_dtc_count(raw, expected_rx="772")
+    assert info == {}
+
+
+def test_inspect_srs_deep_early_stop_skips_remaining_candidates():
+    """When 752/772 confirms session (50 03), inspect_srs_deep should NOT probe 770/778 or 768/76C."""
+    from backend.elm327 import ELM327Client
+    from backend.nissan_uds import inspect_srs_deep
+
+    probed_targets = []
+
+    class EarlyStopClient:
+        @staticmethod
+        def is_error_response(r: str) -> bool:
+            return ELM327Client.is_error_response(r)
+
+        async def set_can_target(self, tx, rx, flow_control=True):
+            probed_targets.append((tx, rx))
+
+        async def reset_can_target(self):
+            pass
+
+        async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
+            if cmd == "1003":
+                return "772025003"
+            if cmd.startswith("1902") or cmd.startswith("1901"):
+                return "TIMEOUT[empty]"
+            if cmd == "190A":
+                return "TIMEOUT[empty]"
+            if cmd == "1903":
+                return "TIMEOUT[empty]"
+            if cmd == "1001":
+                return "NO DATA"
+            if cmd == "3E00":
+                return "772027E00"
+            if cmd.startswith("22"):
+                return "NO DATA"
+            return "OK"
+
+    res = asyncio.run(inspect_srs_deep(EarlyStopClient(), tx=None, rx=None))
+    # Should be reachable via session confirmation fallback
+    assert res["reachable"] is True
+    assert res["tx"] == "752"
+    assert res["rx"] == "772"
+    # Verify only 752/772 was probed, not 770/778 or 768/76C
+    target_txs = {t[0] for t in probed_targets}
+    assert "770" not in target_txs, "Should NOT have probed 770/778 after 752/772 confirmed session"
+    assert "768" not in target_txs, "Should NOT have probed 768/76C after 752/772 confirmed session"

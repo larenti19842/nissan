@@ -75,9 +75,61 @@ def test_timeout_triggers_prompt_resync():
         client.connected = True
 
         resp1 = await client.send_command("1902FF", timeout=0.05)
-        assert resp1 == "TIMEOUT"
+        assert resp1 == "TIMEOUT[empty]"
         resp2 = await client.send_command("ATRV", timeout=0.5)
         assert resp2 == "12.5V"
+
+    asyncio.run(run())
+
+
+def test_timeout_partial_bytes_captured():
+    """When some bytes arrive before timeout, send_command returns TIMEOUT[partial=<sanitized>]."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == "1902FF":
+                # Push partial response (no '>' prompt), so it times out with partial data
+                reader.push("772037F")
+            elif cmd == " ":
+                reader.push("\r>")
+            elif cmd == "ATRV":
+                reader.push("14.0V\r>")
+
+        writer = FakeStreamWriter(on_write)
+        client.reader = reader
+        client.writer = writer
+        client.connected = True
+
+        resp = await client.send_command("1902FF", timeout=0.05)
+        assert resp.startswith("TIMEOUT[partial=")
+        assert "772037F" in resp
+        assert resp != "TIMEOUT[empty]"
+        # Verify adapter recovered
+        resp2 = await client.send_command("ATRV", timeout=0.5)
+        assert resp2 == "14.0V"
+
+    asyncio.run(run())
+
+
+def test_timeout_empty_no_bytes():
+    """When zero bytes arrive before timeout, send_command returns TIMEOUT[empty]."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == " ":
+                reader.push("\r>")
+
+        writer = FakeStreamWriter(on_write)
+        client.reader = reader
+        client.writer = writer
+        client.connected = True
+
+        resp = await client.send_command("1902FF", timeout=0.05)
+        assert resp == "TIMEOUT[empty]"
 
     asyncio.run(run())
 
@@ -120,7 +172,7 @@ def test_timeout_resync_idle_uses_at_not_bare_cr():
         client.connected = True
 
         resp1 = await client.send_command("1902FF", timeout=0.05)
-        assert resp1 == "TIMEOUT"
+        assert resp1 == "TIMEOUT[empty]"
         assert "AT" in client.writer.written
         resp2 = await client.send_command("ATRV", timeout=0.5)
         assert resp2 == "14.3V"

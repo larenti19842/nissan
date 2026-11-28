@@ -120,8 +120,8 @@ class ELM327Client:
             except Exception:
                 break
 
-    async def _read_until_prompt(self, timeout: float) -> str:
-        buf = bytearray()
+    async def _read_until_prompt(self, timeout: float, buf_out: Optional[bytearray] = None) -> str:
+        buf = buf_out if buf_out is not None else bytearray()
         deadline = asyncio.get_event_loop().time() + timeout
         while True:
             remaining = deadline - asyncio.get_event_loop().time()
@@ -178,12 +178,14 @@ class ELM327Client:
 
         async with self._lock:
             clean_cmd = cmd.strip().upper()
+            partial_buf = bytearray()
+            prev_cleaned = ""
             try:
                 await self._flush_rx()
                 self.writer.write((clean_cmd + "\r").encode("ascii"))
                 await self.writer.drain()
 
-                raw_text = await self._read_until_prompt(timeout)
+                raw_text = await self._read_until_prompt(timeout, buf_out=partial_buf)
                 cleaned = self._clean_response(raw_text, clean_cmd)
 
                 # Bounded loop for UDS 7F <SID> 78 (ResponsePending): up to 5 consecutive 78s (~20s cap)
@@ -193,7 +195,9 @@ class ELM327Client:
                     if asyncio.get_event_loop().time() - start_ts >= 20.0:
                         break
                     pending_count += 1
-                    extra_text = await self._read_until_prompt(5.0)
+                    prev_cleaned = cleaned
+                    partial_buf = bytearray()
+                    extra_text = await self._read_until_prompt(5.0, buf_out=partial_buf)
                     extra_cleaned = self._clean_response(extra_text, clean_cmd)
                     if extra_cleaned:
                         cleaned = extra_cleaned
@@ -202,8 +206,12 @@ class ELM327Client:
 
                 return cleaned
             except asyncio.TimeoutError:
+                partial_raw = partial_buf.decode("ascii", errors="ignore")
+                partial_clean = self._clean_response(partial_raw, clean_cmd)
+                combined = "\n".join(x for x in (prev_cleaned, partial_clean) if x)
+                sanitized = re.sub(r"[\r\n\t]+", " | ", combined).strip()
                 await self._resync_prompt()
-                return "TIMEOUT"
+                return f"TIMEOUT[partial={sanitized}]" if sanitized else "TIMEOUT[empty]"
             except ELM327Error:
                 raise
             except Exception as e:

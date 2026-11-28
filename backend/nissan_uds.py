@@ -272,6 +272,30 @@ def parse_uds_19_02_dtcs(raw: str, expected_rx: Optional[str] = None) -> tuple[l
     return dtcs, avail_mask_hex
 
 
+def parse_19_01_dtc_count(raw: str, expected_rx: Optional[str] = None) -> dict:
+    """
+    Parse UDS 0x19 0x01 (reportNumberOfDTCByStatusMask):
+    59 01 <DTCStatusAvailabilityMask:1> <DTCFormatIdentifier:1> <DTCCountHi:1> <DTCCountLo:1>
+    """
+    payloads = strip_can_header_and_reassemble(raw, expected_rx=expected_rx)
+    if check_uds_negative_response(payloads, "19"):
+        return {}
+    for p in payloads:
+        idx = p.find("5901")
+        if idx == -1 or len(p) < idx + 12:
+            continue
+        mask_val = int(p[idx + 4 : idx + 6], 16)
+        fmt_val = int(p[idx + 6 : idx + 8], 16)
+        dtc_count = int(p[idx + 8 : idx + 12], 16)
+        return {
+            "availability_mask_hex": f"0x{mask_val:02X}",
+            "supported_status_bits": decode_status_mask(mask_val),
+            "dtc_format_hex": f"0x{fmt_val:02X}",
+            "dtc_count": dtc_count,
+        }
+    return {}
+
+
 def parse_19_0a_supported_dtcs(raw: str, expected_rx: Optional[str] = None) -> dict:
     """Parse UDS 0x19 0x0A (reportSupportedDTC): 59 0A <availMask:1> [<DTC:3><status:1>]..."""
     payloads = strip_can_header_and_reassemble(raw, expected_rx=expected_rx)
@@ -790,6 +814,9 @@ async def inspect_srs_deep(
                         await _exit_session(client)
                 if active_tx:
                     break
+            # Early stop: once a pair answers 50 03 / 50 C0 positively, do not probe remaining pairs (e.g. 770/778, 768/76C)
+            if active_tx or session_confirmed_pair:
+                break
 
         # If 19 02 failed on all attempts, but 10 03 / 10 C0 positively answered, still proceed with DIDs/19 0A/19 03
         if (not active_tx or not active_rx) and session_confirmed_pair:
@@ -824,7 +851,15 @@ async def inspect_srs_deep(
                         "hex": val["hex"],
                     })
 
-            # 2. 19 0A Supported DTCs + Availability Mask
+            # 2. 19 01 FF Number of DTCs by Status Mask (short 1-frame UDS check)
+            raw_19_01 = await client.send_command("1901FF", timeout=2.5)
+            dtc_count_info = (
+                parse_19_01_dtc_count(raw_19_01, expected_rx=active_rx)
+                if not client.is_error_response(raw_19_01)
+                else {}
+            )
+
+            # 3. 19 0A Supported DTCs + Availability Mask
             raw_19_0a = await client.send_command("190A", timeout=4.0)
             supported_info = (
                 parse_19_0a_supported_dtcs(raw_19_0a, expected_rx=active_rx)
@@ -832,7 +867,7 @@ async def inspect_srs_deep(
                 else {}
             )
 
-            # 3. 19 03 Snapshot IDs
+            # 4. 19 03 Snapshot IDs
             raw_19_03 = await client.send_command("1903", timeout=3.5)
             snapshot_index = (
                 parse_19_03_snapshot_ids(raw_19_03, expected_rx=active_rx)
@@ -840,7 +875,7 @@ async def inspect_srs_deep(
                 else []
             )
 
-            # 4. Per-DTC Snapshot (19 04) and Extended Data (19 06)
+            # 5. Per-DTC Snapshot (19 04) and Extended Data (19 06)
             enriched_dtcs = []
             for d in dtcs:
                 raw_bytes = d.get("raw_dtc_bytes")
@@ -870,12 +905,14 @@ async def inspect_srs_deep(
                 "tx": active_tx,
                 "rx": active_rx,
                 "session_used": f"10 {session_used}",
-                "availability_mask": avail_mask,
+                "availability_mask": avail_mask or dtc_count_info.get("availability_mask_hex"),
                 "ecu_info": ecu_info,
+                "dtc_count_info": dtc_count_info,
                 "supported_info": supported_info,
                 "snapshot_index": snapshot_index,
                 "dtcs": enriched_dtcs,
                 "raw_dtc": raw_dtc,
+                "raw_19_01": raw_19_01,
                 "raw_19_0a": raw_19_0a,
                 "raw_19_03": raw_19_03,
             }

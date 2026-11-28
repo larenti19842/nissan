@@ -100,6 +100,12 @@ class NissanKicksSimulator:
                 {"did": "F197", "label": "Nombre de Sistema ECU", "value": "SRS_ACU_P15 (SIM)", "hex": "535253"},
                 {"did": "F194", "label": "Número de Software", "value": "SW_P15_22_V04", "hex": "5357..."},
             ],
+            "dtc_count_info": {
+                "availability_mask_hex": "0xFF",
+                "supported_status_bits": ["TestFailed (Falla activa ahora)", "ConfirmedDTC", "WarningIndicatorRequested (Testigo ON)"],
+                "dtc_format_hex": "0x01",
+                "dtc_count": len(dtcs),
+            },
             "supported_info": {
                 "availability_mask_hex": "0xFF",
                 "supported_status_bits": ["TestFailed (Falla activa ahora)", "ConfirmedDTC", "WarningIndicatorRequested (Testigo ON)"],
@@ -110,6 +116,7 @@ class NissanKicksSimulator:
             "snapshot_index": [{"code": "B0010-13", "dtc_hex": "801013", "record_num": "0x01"}],
             "dtcs": dtcs,
             "raw_dtc": "772 07 59 02 FF 80 10 13 89",
+            "raw_19_01": f"772 06 59 01 FF 01 00 {len(dtcs):02X}",
             "raw_19_0a": "772 10 0C 59 0A FF 80 10 13 89 ...",
             "raw_19_03": "772 06 59 03 80 10 13 01",
         }

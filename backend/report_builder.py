@@ -57,9 +57,11 @@ def build_forensic_txt_report(capture: dict, wiggle_summary: Optional[dict] = No
 
     lines.extend([
         "--- [VERIFICADO] EVIDENCIA CRUDA ADICIONAL ---",
+        f"  Raw 19 01 (Conteo DTC): {capture.get('raw_19_01') or '—'}",
         f"  Raw 19 02: {capture.get('raw_dtc') or '—'}",
         f"  Raw 19 0A: {capture.get('raw_19_0a') or '—'}",
         f"  Raw 19 03 (Snapshot Index): {capture.get('raw_19_03') or '—'}",
+        f"  Raw ECM VIN (09 02): {capture.get('raw_ecm_vin') or ('OK: ' + ecm_vin if ecm_vin != 'No leído' else '—')}",
         "",
     ])
 

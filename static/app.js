@@ -629,10 +629,12 @@ $("btnDeepSrs").addEventListener("click", async () => {
       .join("");
 
     const sup = res.supported_info || {};
-    const supHtml = sup.availability_mask_hex
+    const cnt = res.dtc_count_info || {};
+    const supHtml = (sup.availability_mask_hex || cnt.availability_mask_hex)
       ? `<div style="margin-top:10px;font-size:12px;color:var(--muted);background:var(--surface-2);padding:10px;border-radius:8px;border:1px solid var(--border);">
-          <div><b>19 0A — Máscara de bits soportados:</b> <code>${sup.availability_mask_hex}</code> (${(sup.supported_status_bits || []).join(", ")})</div>
-          <div><b>DTCs soportados en SRS:</b> ${sup.supported_dtc_count ?? "—"} · <b>B0011 (Etapa 2) presente en tabla:</b> ${(sup.b0011_entries || []).length ? sup.b0011_entries.map((x) => `${x.code} (${x.status_hex})`).join(", ") : "No reportado"}</div>
+          ${cnt.availability_mask_hex ? `<div><b>19 01 FF — Conteo de DTCs en SRS:</b> <b>${cnt.dtc_count}</b> · Máscara: <code>${cnt.availability_mask_hex}</code> (Formato: <code>${cnt.dtc_format_hex}</code>)</div>` : ""}
+          ${sup.availability_mask_hex ? `<div><b>19 0A — Máscara de bits soportados:</b> <code>${sup.availability_mask_hex}</code> (${(sup.supported_status_bits || []).join(", ")})</div>` : ""}
+          ${sup.availability_mask_hex ? `<div><b>DTCs soportados en SRS:</b> ${sup.supported_dtc_count ?? "—"} · <b>B0011 (Etapa 2) presente en tabla:</b> ${(sup.b0011_entries || []).length ? sup.b0011_entries.map((x) => `${x.code} (${x.status_hex})`).join(", ") : "No reportado"}</div>` : ""}
           <div><b>19 03 — Índice Snapshots:</b> ${(res.snapshot_index || []).length ? res.snapshot_index.map((s) => `${s.code} (Rec ${s.record_num})`).join(", ") : "Sin registros"}</div>
          </div>`
       : "";

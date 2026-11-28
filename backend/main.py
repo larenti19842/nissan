@@ -56,6 +56,7 @@ class AppState:
         self.raw_target: Optional[tuple[str, Optional[str]]] = None
         self.last_srs_capture: Optional[dict] = None
         self.telemetry_paused: bool = False
+        self.raw_vin_resp: str = ""
 
 
 state = AppState()
@@ -96,6 +97,7 @@ async def connect(req: ConnectRequest):
     async with state.busy_exclusive:
         await state.elm.disconnect()
         state.vin = ""
+        state.raw_vin_resp = ""
 
         if req.mode == "simulator":
             state.mode = "simulator"
@@ -116,8 +118,10 @@ async def connect(req: ConnectRequest):
             # Try reading VIN
             try:
                 vin_raw = await state.elm.send_command("0902", timeout=2.5)
+                state.raw_vin_resp = vin_raw
                 state.vin = parse_vin_response(vin_raw)
-            except Exception:
+            except Exception as exc:
+                state.raw_vin_resp = f"ERROR: {exc}"
                 state.vin = ""
             info["mode"] = "wifi"
             info["vin"] = state.vin
@@ -133,6 +137,7 @@ async def disconnect():
         await state.elm.disconnect()
         state.mode = "disconnected"
         state.vin = ""
+        state.raw_vin_resp = ""
         state.raw_target = None
         return {"connected": False, "mode": "disconnected"}
 
@@ -204,6 +209,7 @@ async def get_obd_dtcs():
             raw_0a = await state.elm.send_command("0A", timeout=3.0)
             if not state.vin:
                 raw_vin = await state.elm.send_command("0902", timeout=2.5)
+                state.raw_vin_resp = raw_vin
                 state.vin = parse_vin_response(raw_vin)
             return {
                 "vin": state.vin,
@@ -398,7 +404,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
     if state.mode == "disconnected":
         raise HTTPException(status_code=400, detail="Scanner no conectado")
 
-    def _enrich_capture(res: dict, live: dict, ecm_vin: str) -> dict:
+    def _enrich_capture(res: dict, live: dict, ecm_vin: str, raw_ecm_vin: str = "") -> dict:
         rpm = live.get("rpm")
         volt = live.get("ecu_voltage") or live.get("adapter_voltage")
         if rpm is None:
@@ -409,7 +415,10 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             ign = "KOEO (Contacto ON, Motor detenido)"
         res["battery_voltage"] = volt
         res["ignition_state"] = ign
-        res["ecm_vin"] = ecm_vin or state.vin
+        resolved_vin = ecm_vin or state.vin
+        res["ecm_vin"] = resolved_vin
+        if not resolved_vin:
+            res["raw_ecm_vin"] = raw_ecm_vin or state.raw_vin_resp or "NO_ATTEMPT"
         return res
 
     if state.mode == "simulator":
@@ -427,15 +436,19 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
                     live = await poll_live_once()
                 except Exception:
                     live = {}
+            raw_ecm_vin = state.raw_vin_resp
             if not state.vin:
                 try:
                     await state.elm.reset_can_target()
                     vin_raw = await state.elm.send_command("0902", timeout=2.5)
+                    raw_ecm_vin = vin_raw
+                    state.raw_vin_resp = vin_raw
                     state.vin = parse_vin_response(vin_raw)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    raw_ecm_vin = f"ERROR: {exc}"
+                    state.raw_vin_resp = raw_ecm_vin
             res = await inspect_srs_deep(state.elm, tx=tx, rx=rx)
-            res = _enrich_capture(res, live, state.vin)
+            res = _enrich_capture(res, live, state.vin, raw_ecm_vin)
             state.last_srs_capture = res
             return res
         except ELM327Error as e:
