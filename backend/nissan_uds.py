@@ -411,7 +411,8 @@ async def _enter_extended_session(client: ELM327Client, expected_rx: str) -> str
 
 async def _exit_session(client: ELM327Client):
     try:
-        await client.send_command("1001", timeout=0.8)
+        # Must exceed ATSTFF (~1.02s) so non-responding ECUs return NO DATA cleanly instead of TIMEOUT
+        await client.send_command("1001", timeout=1.5)
     except Exception:
         pass
 
@@ -589,14 +590,14 @@ async def monitor_srs_live_once(
     try:
         for cand_tx, cand_rx in candidates:
             for attempt in range(max_attempts):
-                await client.set_can_target(cand_tx, cand_rx)
+                await client.set_can_target(cand_tx, cand_rx, flow_control=(attempt == 0))
                 try:
                     if attempt > 0:
                         await asyncio.sleep(0.3)
-                        await client.send_command("3E00", timeout=0.8)
+                        await client.send_command("3E00", timeout=1.5)
                     await _enter_extended_session(client, expected_rx=cand_rx)
                     for sub in ("1902FF", "190209", "190208"):
-                        raw = await client.send_command(sub, timeout=3.0)
+                        raw = await client.send_command(sub, timeout=4.5)
                         if client.is_error_response(raw):
                             continue
                         payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
@@ -645,8 +646,8 @@ async def discover_can_modules_safe(client: ELM327Client) -> dict:
     try:
         for tx, rx in pairs:
             await client.set_can_target(tx, rx)
-            # Harmless TesterPresent probe first (fast)
-            raw_tp = await client.send_command("3E00", timeout=0.6)
+            # Harmless TesterPresent probe first (timeout > ATSTFF 1.02s to avoid false TIMEOUT)
+            raw_tp = await client.send_command("3E00", timeout=1.5)
             tp_payloads = strip_can_header_and_reassemble(raw_tp, expected_rx=rx)
             responded_tp = any("7E00" in p or p.startswith("7F3E") for p in tp_payloads)
 
@@ -714,39 +715,73 @@ async def inspect_srs_deep(
     """
     candidates = get_srs_candidates(tx, rx)
     timestamp = datetime.now().isoformat(timespec="seconds")
-    max_attempts = 2  # Up to 2 attempts per candidate pair (retry with TesterPresent wake-up)
+    max_attempts = 2  # Up to 2 attempts per candidate pair
     debug_attempts: list[dict] = []
     try:
         active_tx, active_rx = None, None
         session_used = "01"
+        session_confirmed_pair: Optional[tuple[str, str, str]] = None
+        dtc_read_ok = False
         dtcs = []
         avail_mask = None
         raw_dtc = ""
 
+        async def _try_19_02(cand_rx: str, attempt_log: dict, label_prefix: str = "") -> bool:
+            nonlocal raw_dtc, dtcs, avail_mask
+            for sub in ("1902FF", "190209", "190208"):
+                raw = await client.send_command(sub, timeout=5.5)
+                attempt_log["responses"].append({"sub": f"{label_prefix}{sub}", "raw": raw[:120] if raw else ""})
+                if client.is_error_response(raw):
+                    continue
+                payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
+                if not check_uds_negative_response(payloads, "19"):
+                    raw_dtc = raw
+                    dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
+                    return True
+            return False
+
         for cand_tx, cand_rx in candidates:
             for attempt in range(max_attempts):
-                await client.set_can_target(cand_tx, cand_rx)
-                attempt_log: dict = {"tx": cand_tx, "rx": cand_rx, "attempt": attempt + 1, "responses": []}
+                use_fc = attempt == 0
+                await client.set_can_target(cand_tx, cand_rx, flow_control=use_fc)
+                attempt_log: dict = {
+                    "tx": cand_tx,
+                    "rx": cand_rx,
+                    "attempt": attempt + 1,
+                    "flow_control": "ATFCSM1" if use_fc else "ATFCSM0",
+                    "responses": [],
+                }
                 try:
-                    # On retry, send TesterPresent (3E 00) as a wake-up probe with a small delay
                     if attempt > 0:
                         await asyncio.sleep(0.3)
-                        tp_raw = await client.send_command("3E00", timeout=0.8)
+                        tp_raw = await client.send_command("3E00", timeout=1.5)
                         attempt_log["tester_present"] = tp_raw
 
-                    session_used = await _enter_extended_session(client, expected_rx=cand_rx)
-                    attempt_log["session"] = session_used
-                    for sub in ("1902FF", "190209", "190208"):
-                        raw = await client.send_command(sub, timeout=3.0)
-                        attempt_log["responses"].append({"sub": sub, "raw": raw[:120] if raw else ""})
-                        if client.is_error_response(raw):
-                            continue
-                        payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
-                        if not check_uds_negative_response(payloads, "19"):
+                    if attempt == 0:
+                        session_used = await _enter_extended_session(client, expected_rx=cand_rx)
+                        attempt_log["session"] = session_used
+                        if session_used in ("03", "C0") and not session_confirmed_pair:
+                            session_confirmed_pair = (cand_tx, cand_rx, session_used)
+                        if await _try_19_02(cand_rx, attempt_log):
                             active_tx, active_rx = cand_tx, cand_rx
-                            raw_dtc = raw
-                            dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
-                            break
+                            dtc_read_ok = True
+                    else:
+                        # Attempt 2: try Default Session (10 01) first with ATFCSM0, then Extended Session
+                        await client.send_command("1001", timeout=1.5)
+                        attempt_log["session"] = "01"
+                        if await _try_19_02(cand_rx, attempt_log, label_prefix="01:"):
+                            active_tx, active_rx = cand_tx, cand_rx
+                            session_used = "01"
+                            dtc_read_ok = True
+                        else:
+                            session_used = await _enter_extended_session(client, expected_rx=cand_rx)
+                            attempt_log["session_ext"] = session_used
+                            if session_used in ("03", "C0") and not session_confirmed_pair:
+                                session_confirmed_pair = (cand_tx, cand_rx, session_used)
+                            if await _try_19_02(cand_rx, attempt_log):
+                                active_tx, active_rx = cand_tx, cand_rx
+                                dtc_read_ok = True
+
                     debug_attempts.append(attempt_log)
                     if active_tx:
                         break
@@ -755,6 +790,12 @@ async def inspect_srs_deep(
                         await _exit_session(client)
                 if active_tx:
                     break
+
+        # If 19 02 failed on all attempts, but 10 03 / 10 C0 positively answered, still proceed with DIDs/19 0A/19 03
+        if (not active_tx or not active_rx) and session_confirmed_pair:
+            active_tx, active_rx, session_used = session_confirmed_pair
+            await client.set_can_target(active_tx, active_rx, flow_control=True)
+            session_used = await _enter_extended_session(client, expected_rx=active_rx)
 
         if not active_tx or not active_rx:
             tried_pairs = ", ".join(f"{c[0]}/{c[1]}" for c in candidates)
@@ -784,7 +825,7 @@ async def inspect_srs_deep(
                     })
 
             # 2. 19 0A Supported DTCs + Availability Mask
-            raw_19_0a = await client.send_command("190A", timeout=2.5)
+            raw_19_0a = await client.send_command("190A", timeout=4.0)
             supported_info = (
                 parse_19_0a_supported_dtcs(raw_19_0a, expected_rx=active_rx)
                 if not client.is_error_response(raw_19_0a)
@@ -792,7 +833,7 @@ async def inspect_srs_deep(
             )
 
             # 3. 19 03 Snapshot IDs
-            raw_19_03 = await client.send_command("1903", timeout=2.0)
+            raw_19_03 = await client.send_command("1903", timeout=3.5)
             snapshot_index = (
                 parse_19_03_snapshot_ids(raw_19_03, expected_rx=active_rx)
                 if not client.is_error_response(raw_19_03)
@@ -808,10 +849,10 @@ async def inspect_srs_deep(
                 snap_raw = ""
                 ext_raw = ""
                 if raw_bytes and len(raw_bytes) == 6:
-                    snap_raw = await client.send_command(f"1904{raw_bytes}FF", timeout=2.5)
+                    snap_raw = await client.send_command(f"1904{raw_bytes}FF", timeout=3.5)
                     if not client.is_error_response(snap_raw):
                         snap_records = _parse_19_04_snapshot(snap_raw, expected_rx=active_rx)
-                    ext_raw = await client.send_command(f"1906{raw_bytes}FF", timeout=2.5)
+                    ext_raw = await client.send_command(f"1906{raw_bytes}FF", timeout=3.5)
                     if not client.is_error_response(ext_raw):
                         ext_records = _parse_19_06_extended_data(ext_raw, expected_rx=active_rx)
 
@@ -823,7 +864,7 @@ async def inspect_srs_deep(
                     "extended_raw": ext_raw,
                 })
 
-            return {
+            result = {
                 "reachable": True,
                 "timestamp": timestamp,
                 "tx": active_tx,
@@ -838,6 +879,13 @@ async def inspect_srs_deep(
                 "raw_19_0a": raw_19_0a,
                 "raw_19_03": raw_19_03,
             }
+            if not dtc_read_ok:
+                result["warning"] = (
+                    f"El módulo SRS ({active_tx}/{active_rx}) respondió a sesión 10 {session_used}, "
+                    "pero 19 02 no devolvió DTCs (ver debug_attempts)."
+                )
+                result["debug_attempts"] = debug_attempts
+            return result
         finally:
             await _exit_session(client)
     finally:

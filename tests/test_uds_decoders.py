@@ -52,3 +52,38 @@ def test_enter_extended_session_fallback_to_10_c0():
 
     sub = asyncio.run(_enter_extended_session(MockClient(), expected_rx="772"))
     assert sub == "C0"
+
+
+def test_inspect_srs_deep_partial_reachability_when_session_ok_and_1902_fails():
+    from backend.elm327 import ELM327Client
+    from backend.nissan_uds import inspect_srs_deep
+
+    class PartialSrsClient:
+        @staticmethod
+        def is_error_response(r: str) -> bool:
+            return ELM327Client.is_error_response(r)
+
+        async def set_can_target(self, _tx, _rx, flow_control=True):
+            pass
+
+        async def reset_can_target(self):
+            pass
+
+        async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
+            if cmd == "1003":
+                return "772025003"
+            if cmd.startswith("1902"):
+                return "TIMEOUT"
+            if cmd == "22F187":
+                # Part number ASCII "988205RB0A" (10 bytes -> 62 F1 87 + 10B = 13B = 0D)
+                return "772100D62F18739383832\n77221303552423041"
+            if cmd == "190A":
+                return "77207590AFF80101300"
+            return "NO DATA"
+
+    res = asyncio.run(inspect_srs_deep(PartialSrsClient(), tx="752", rx="772"))
+    assert res["reachable"] is True
+    assert res["tx"] == "752" and res["rx"] == "772"
+    assert res["session_used"] == "10 03"
+    assert any(item["did"] == "F187" and item["value"] == "988205RB0A" for item in res["ecu_info"])
+    assert "warning" in res and len(res["debug_attempts"]) == 2

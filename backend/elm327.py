@@ -126,7 +126,7 @@ class ELM327Client:
         while True:
             remaining = deadline - asyncio.get_event_loop().time()
             if remaining <= 0:
-                break
+                raise asyncio.TimeoutError()
             chunk = await asyncio.wait_for(self.reader.read(1024), timeout=remaining)
             if not chunk:
                 self.connected = False
@@ -146,15 +146,25 @@ class ELM327Client:
         return "\n".join(lines).strip()
 
     async def _resync_prompt(self):
-        """On timeout, send CR and drain buffer until '>' so socket does not remain desynchronized."""
+        """
+        On timeout, cleanly recover '>' without sending bare CR (which repeats the last UDS command
+        if the adapter had just returned to prompt): send a single space to abort any active CAN wait,
+        and only send 'AT\\r' if no '>' arrived within 0.4s.
+        """
         if not self.writer or not self.reader:
             return
         try:
-            self.writer.write(b"\r")
+            self.writer.write(b" ")
             await self.writer.drain()
-            await self._read_until_prompt(0.5)
+            try:
+                await self._read_until_prompt(0.4)
+            except asyncio.TimeoutError:
+                self.writer.write(b"AT\r")
+                await self.writer.drain()
+                await self._read_until_prompt(0.8)
         except Exception:
-            await self._flush_rx()
+            pass
+        await self._flush_rx()
 
     @staticmethod
     def _is_nrc78_response(cleaned: str) -> bool:
@@ -213,17 +223,21 @@ class ELM327Client:
                 except Exception:
                     pass
 
-    async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None):
+    async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None, flow_control: bool = True):
         """Configure ELM327 TX header, RX filter, and ISO-TP flow control for UDS module queries."""
         await self.send_command(f"ATSH{tx_id}", timeout=1.0)
         if rx_id:
             await self.send_command(f"ATCRA{rx_id}", timeout=1.0)
         else:
             await self.send_command("ATAR", timeout=1.0)
-        # Set Flow Control so multi-frame UDS responses (e.g. multiple DTCs) work cleanly
-        await self.send_command(f"ATFCSH{tx_id}", timeout=1.0)
-        await self.send_command("ATFCSD300000", timeout=1.0)
-        await self.send_command("ATFCSM1", timeout=1.0)
+        if flow_control:
+            # Explicit Flow Control so multi-frame UDS responses work cleanly on most adapters
+            await self.send_command(f"ATFCSH{tx_id}", timeout=1.0)
+            await self.send_command("ATFCSD300000", timeout=1.0)
+            await self.send_command("ATFCSM1", timeout=1.0)
+        else:
+            # Fallback to ELM327 automatic flow control (ATFCSM0) for picky clones
+            await self.send_command("ATFCSM0", timeout=1.0)
 
     async def reset_can_target(self):
         """Restore default OBD-II broadcast header (7DF) and automatic RX filtering."""

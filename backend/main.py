@@ -427,6 +427,13 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
                     live = await poll_live_once()
                 except Exception:
                     live = {}
+            if not state.vin:
+                try:
+                    await state.elm.reset_can_target()
+                    vin_raw = await state.elm.send_command("0902", timeout=2.5)
+                    state.vin = parse_vin_response(vin_raw)
+                except Exception:
+                    pass
             res = await inspect_srs_deep(state.elm, tx=tx, rx=rx)
             res = _enrich_capture(res, live, state.vin)
             state.last_srs_capture = res

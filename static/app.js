@@ -1,5 +1,13 @@
 const $ = (id) => document.getElementById(id);
 
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 let ws = null;
 const chartHistory = { rpm: [], stft: [] };
 const MAX_POINTS = 60;
@@ -606,7 +614,10 @@ $("btnDeepSrs").addEventListener("click", async () => {
     out.classList.remove("hidden");
 
     if (!res.reachable) {
-      out.innerHTML = `<div class="srs-mon-banner active-fault">${res.warning}</div>`;
+      const dbg = Array.isArray(res.debug_attempts) && res.debug_attempts.length
+        ? `<pre style="margin-top:8px;font-size:11px;white-space:pre-wrap;background:var(--surface-2);padding:8px;border-radius:6px;border:1px solid var(--border);">${escapeHtml(JSON.stringify(res.debug_attempts, null, 2))}</pre>`
+        : "";
+      out.innerHTML = `<div class="srs-mon-banner active-fault">${escapeHtml(res.warning)}</div>${dbg}`;
       return;
     }
 
@@ -646,7 +657,12 @@ $("btnDeepSrs").addEventListener("click", async () => {
       })
       .join("") || `<div class="srs-mon-banner circuit-ok" style="margin-top:8px;">Sin DTCs registrados en SRS.</div>`;
 
+    const warnHtml = res.warning
+      ? `<div class="srs-mon-banner active-fault" style="margin-bottom:8px;">${escapeHtml(res.warning)}</div>`
+      : "";
+
     out.innerHTML = `
+      ${warnHtml}
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Central SRS en CAN <code>${res.tx} / ${res.rx}</code> · Sesión: <code>${res.session_used}</code> · Máscara 19 02: <code>${res.availability_mask || "—"}</code></div>
       <table class="did-table">
         <thead><tr><th>DID</th><th>Parámetro Central SRS</th><th>Valor</th></tr></thead>

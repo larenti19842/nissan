@@ -101,3 +101,28 @@ def test_can_transaction_restores_header_on_exception():
         assert client.writer.written[-3:] == ["ATFCSM0", "ATAR", "ATSH7DF"]
 
     asyncio.run(run())
+
+
+def test_timeout_resync_idle_uses_at_not_bare_cr():
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            # When idle, bare space '' produces no prompt; only AT produces OK\r>
+            if cmd == "AT":
+                reader.push("OK\r>")
+            elif cmd == "ATRV":
+                reader.push("14.3V\r>")
+
+        client.reader = reader
+        client.writer = FakeStreamWriter(on_write)
+        client.connected = True
+
+        resp1 = await client.send_command("1902FF", timeout=0.05)
+        assert resp1 == "TIMEOUT"
+        assert "AT" in client.writer.written
+        resp2 = await client.send_command("ATRV", timeout=0.5)
+        assert resp2 == "14.3V"
+
+    asyncio.run(run())
