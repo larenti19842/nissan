@@ -25,6 +25,13 @@ from .nissan_uds import (
 )
 from .obd_protocol import OBD_PIDS, decode_pid_response, parse_obd_dtcs, parse_vin_response
 from .simulator import NissanKicksSimulator
+from .srs_guard import (
+    is_srs_target,
+    log_srs_audit,
+    normalize_can_id,
+    normalize_command,
+    validate_srs_uds_command,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -42,6 +49,7 @@ class AppState:
         self.busy_exclusive = asyncio.Lock()
         self.last_live: dict = {}
         self._slow_counter: int = 0
+        self.raw_target: Optional[tuple[str, Optional[str]]] = None
 
 
 state = AppState()
@@ -55,6 +63,7 @@ class ConnectRequest(BaseModel):
 
 class RawCommandRequest(BaseModel):
     command: str
+    advanced_unlock: bool = False
 
 
 @app.get("/")
@@ -118,6 +127,7 @@ async def disconnect():
         await state.elm.disconnect()
         state.mode = "disconnected"
         state.vin = ""
+        state.raw_target = None
         return {"connected": False, "mode": "disconnected"}
 
 
@@ -129,6 +139,9 @@ async def poll_live_once() -> dict:
 
     if state.mode != "wifi" or not state.elm.connected:
         raise ELM327Error("No hay conexión activa con el scanner")
+
+    # Force 7DF broadcast header before OBD-II polling so no stale CAN target ever leaks to SRS
+    await state.elm.reset_can_target()
 
     # Fast PIDs polled every cycle, slow PIDs polled every 5 cycles to keep ELM327 WiFi responsive
     fast_pids = ["0C", "0D", "05", "11", "04", "06", "07", "0B", "0E"]
@@ -241,16 +254,40 @@ async def scan_nissan_modules():
 
 
 @app.post("/api/nissan/modules/{module_id}/clear")
-async def clear_nissan_module(module_id: str, tx: Optional[str] = None, rx: Optional[str] = None):
+async def clear_nissan_module(
+    module_id: str,
+    tx: Optional[str] = None,
+    rx: Optional[str] = None,
+    confirm_srs_clear: bool = False,
+):
     if state.mode == "disconnected":
         raise HTTPException(status_code=400, detail="Scanner no conectado")
     module_id = module_id.upper()
+    if module_id == "SRS" or is_srs_target(tx, rx):
+        if not confirm_srs_clear:
+            log_srs_audit(
+                "api",
+                tx or "752",
+                rx or "772",
+                "14FFFFFF",
+                "BLOCKED",
+                "Clear SRS rechazado: falta confirm_srs_clear=True",
+            )
+            raise HTTPException(
+                status_code=400,
+                detail="Bloqueado por seguridad: el borrado de SRS requiere confirm_srs_clear=true explícito.",
+            )
+
     if state.mode == "simulator":
+        if module_id == "SRS":
+            log_srs_audit("api-sim", tx or "752", rx or "772", "14FFFFFF", "ALLOWED", "Borrado SRS en simulador confirmado")
         return state.sim.clear_module(module_id)
 
     async with state.busy_exclusive:
         try:
-            return await clear_module_dtcs_uds(state.elm, module_id, tx_override=tx, rx_override=rx)
+            return await clear_module_dtcs_uds(
+                state.elm, module_id, tx_override=tx, rx_override=rx, confirm_srs_clear=confirm_srs_clear
+            )
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
 
@@ -345,15 +382,53 @@ async def send_raw(req: RawCommandRequest):
     cmd = req.command.strip()
     if not cmd:
         raise HTTPException(status_code=400, detail="Comando vacío")
+
+    norm = normalize_command(cmd)
+    cur_tx = state.raw_target[0] if state.raw_target else "7DF"
+    cur_rx = state.raw_target[1] if state.raw_target else None
+
+    # Track logical raw console CAN target without leaving hardware stuck on SRS
+    if norm.startswith("ATSH"):
+        new_tx = normalize_can_id(norm[4:])
+        if new_tx == "7DF":
+            state.raw_target = None
+        else:
+            state.raw_target = (new_tx, cur_rx)
+        validate_srs_uds_command(norm, new_tx, cur_rx, advanced_unlock=req.advanced_unlock, source="console")
+        if state.mode == "simulator":
+            return {"command": norm, "response": f"OK (Target lógico consola: TX={new_tx})"}
+        return {"command": norm, "response": f"OK (Target lógico consola fijado en TX={new_tx}; hardware se restaura a 7DF al finalizar cada envío)"}
+
+    if norm.startswith("ATCRA"):
+        new_rx = normalize_can_id(norm[5:])
+        state.raw_target = (cur_tx, new_rx)
+        return {"command": norm, "response": f"OK (Filtro lógico consola RX={new_rx})"}
+
+    if norm in ("ATAR", "ATZ"):
+        state.raw_target = None
+
+    allowed, reason = validate_srs_uds_command(
+        norm, cur_tx, cur_rx, advanced_unlock=req.advanced_unlock, source="console"
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail=f"Bloqueado por Guard SRS: {reason}")
+
     if state.mode == "simulator":
-        return {"command": cmd.upper(), "response": state.sim.send_raw(cmd)}
+        return {"command": norm, "response": state.sim.send_raw(norm)}
 
     async with state.busy_exclusive:
         try:
-            resp = await state.elm.send_command(cmd, timeout=3.5)
-            return {"command": cmd.upper(), "response": resp}
+            if state.raw_target:
+                await state.elm.set_can_target(state.raw_target[0], state.raw_target[1])
+            resp = await state.elm.send_command(norm, timeout=3.5)
+            return {"command": norm, "response": resp}
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
+        finally:
+            try:
+                await state.elm.reset_can_target()
+            except Exception:
+                pass
 
 
 @app.websocket("/ws/telemetry")

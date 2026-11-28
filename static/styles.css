@@ -300,6 +300,25 @@ select, input[type="text"], input[type="number"] {
   margin-bottom: 14px;
 }
 
+.safety-banner {
+  background: rgba(239, 68, 68, 0.14);
+  border: 2px solid var(--danger);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+  color: #fecaca;
+}
+.safety-ack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
 .srs-monitor-card {
   border-color: rgba(245, 158, 11, 0.45);
 }

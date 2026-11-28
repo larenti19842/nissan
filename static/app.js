@@ -310,7 +310,15 @@ window.clearModule = async (modId) => {
       : "";
   if (!confirm(`¿Seguro que deseas intentar borrar los códigos de falla del módulo ${modId}?${extraWarn}`)) return;
   try {
-    const qs = modId === "SRS" && srsTargetTx && srsTargetRx ? `?tx=${srsTargetTx}&rx=${srsTargetRx}` : "";
+    const params = new URLSearchParams();
+    if (modId === "SRS") {
+      params.set("confirm_srs_clear", "true");
+      if (srsTargetTx && srsTargetRx) {
+        params.set("tx", srsTargetTx);
+        params.set("rx", srsTargetRx);
+      }
+    }
+    const qs = params.toString() ? `?${params.toString()}` : "";
     const res = await api(`/api/nissan/modules/${modId}/clear${qs}`, { method: "POST" });
     alert(res.message);
     $("btnScanModules").click();
@@ -398,6 +406,10 @@ function stopSrsMonitor() {
 }
 
 $("btnStartSrsMon").addEventListener("click", async () => {
+  if (!$("chkSrsSafetyAck").checked) {
+    alert("Debes confirmar el aviso de seguridad física SRS (casilla roja arriba) antes de iniciar el Monitor SRS.");
+    return;
+  }
   $("btnStartSrsMon").classList.add("hidden");
   $("btnStopSrsMon").classList.remove("hidden");
   await pollSrsMonitorOnce();
@@ -591,6 +603,10 @@ $("btnClearMil").addEventListener("click", async () => {
 });
 
 $("btnClearSrs").addEventListener("click", async () => {
+  if (!$("chkSrsSafetyAck").checked) {
+    alert("Marca primero la casilla de confirmación de seguridad física SRS en la pestaña 'Módulos y Airbag'.");
+    return;
+  }
   if (
     !confirm(
       "¿Intentar borrar códigos del módulo Airbag / SRS?\n\n¡ATENCIÓN! Esto también borrará el Freeze Frame (19 04) y contadores (19 06). Asegúrate de haber exportado la Constancia Técnica antes."
@@ -598,8 +614,12 @@ $("btnClearSrs").addEventListener("click", async () => {
   )
     return;
   try {
-    const qs = srsTargetTx && srsTargetRx ? `?tx=${srsTargetTx}&rx=${srsTargetRx}` : "";
-    const res = await api(`/api/nissan/modules/SRS/clear${qs}`, { method: "POST" });
+    const params = new URLSearchParams({ confirm_srs_clear: "true" });
+    if (srsTargetTx && srsTargetRx) {
+      params.set("tx", srsTargetTx);
+      params.set("rx", srsTargetRx);
+    }
+    const res = await api(`/api/nissan/modules/SRS/clear?${params.toString()}`, { method: "POST" });
     $("resClearSrs").textContent = `${res.message}\nRespuesta cruda: ${res.raw || "—"}`;
   } catch (err) {
     $("resClearSrs").textContent = `Error: ${err.message}`;
@@ -631,7 +651,10 @@ async function runConsoleCommand(cmd) {
   try {
     const res = await api("/api/raw", {
       method: "POST",
-      body: JSON.stringify({ command: cmd }),
+      body: JSON.stringify({
+        command: cmd,
+        advanced_unlock: $("chkAdvancedConsole") ? $("chkAdvancedConsole").checked : false,
+      }),
     });
     appendConsole(res.response || "(sin respuesta)");
   } catch (err) {

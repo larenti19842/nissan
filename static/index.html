@@ -146,6 +146,15 @@
 
       <!-- TAB 3: MÓDULOS Y AIRBAG -->
       <section id="tab-modules" class="tab-panel">
+        <div class="safety-banner">
+          <strong>ADVERTENCIA DE SEGURIDAD FÍSICA SRS (AIRBAG):</strong>
+          Antes de inspeccionar o tocar cualquier conector amarillo/arnés del airbag: <b>desconecta el borne negativo de la batería y espera de 3 a 10 minutos</b> para descargar los capacitores de la central SRS. <b>NUNCA</b> midas un inflador/squib con multímetro u óhmetro (la corriente de prueba puede detonar la bolsa de aire).
+          <label class="safety-ack">
+            <input type="checkbox" id="chkSrsSafetyAck" />
+            <span>Confirmo que leí estas medidas de seguridad antes de intervenir o monitorear el SRS.</span>
+          </label>
+        </div>
+
         <div class="card action-banner">
           <div>
             <h2>Escáner Multi-Módulo (OBD-II + Nissan UDS)</h2>
@@ -274,12 +283,16 @@
             <button class="btn btn-ghost btn-qcmd" data-cmd="0100">0100 (PIDs)</button>
             <button class="btn btn-ghost btn-qcmd" data-cmd="03">03 (DTC Motor)</button>
             <button class="btn btn-ghost btn-qcmd" data-cmd="0902">0902 (VIN)</button>
-            <button class="btn btn-ghost btn-qcmd" data-cmd="ATSH744">ATSH744 (Header SRS)</button>
+            <button class="btn btn-ghost btn-qcmd" data-cmd="ATSH752">ATSH752 (Header SRS)</button>
             <button class="btn btn-ghost btn-qcmd" data-cmd="1902FF">1902FF (Leer UDS)</button>
           </div>
+          <label class="safety-ack" style="margin-bottom:8px;display:flex;">
+            <input type="checkbox" id="chkAdvancedConsole" />
+            <span>Modo avanzado consola (desbloquea comandos bloqueados por Guard SRS — queda registrado en <code>logs/srs_audit.jsonl</code>)</span>
+          </label>
           <div id="consoleLog" class="console-log"></div>
           <form id="consoleForm" class="console-form">
-            <input id="consoleInput" type="text" placeholder="Ej: ATRV, 010C, ATSH744, 1003, 1902FF..." autocomplete="off" />
+            <input id="consoleInput" type="text" placeholder="Ej: ATRV, 010C, ATSH752, 1003, 1902FF..." autocomplete="off" />
             <button type="submit" class="btn btn-primary">Enviar</button>
           </form>
         </div>

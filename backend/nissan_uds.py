@@ -9,6 +9,7 @@ from typing import Optional
 
 from .elm327 import ELM327Client
 from .obd_protocol import DTC_DESCRIPTIONS, decode_dtc_pair, strip_can_header_and_reassemble
+from .srs_guard import is_srs_target, log_srs_audit, validate_srs_uds_command
 
 # Renault-Nissan Alliance 11-bit CAN module addressing (500 kbps)
 # Note: On Alliance platforms, 752/772 (and 770/778) is commonly SRS/ACU while 744/764 is HVAC.
@@ -372,8 +373,12 @@ async def _exit_session(client: ELM327Client):
         pass
 
 
-async def _read_single_did(client: ELM327Client, did_hex: str, expected_rx: str) -> Optional[dict]:
-    raw = await client.send_command(f"22{did_hex}", timeout=1.5)
+async def _read_single_did(client: ELM327Client, did_hex: str, expected_rx: str, tx_id: Optional[str] = None) -> Optional[dict]:
+    cmd = f"22{did_hex.upper()}"
+    allowed, _ = validate_srs_uds_command(cmd, tx_id or "", expected_rx, source="api")
+    if not allowed:
+        return None
+    raw = await client.send_command(cmd, timeout=1.5)
     if client.is_error_response(raw):
         return None
     payloads = strip_can_header_and_reassemble(raw, expected_rx=expected_rx)
@@ -456,7 +461,13 @@ async def probe_and_read_module(client: ELM327Client, mod: dict) -> dict:
     }
 
 
-async def clear_module_dtcs_uds(client: ELM327Client, module_id: str, tx_override: Optional[str] = None, rx_override: Optional[str] = None) -> dict:
+async def clear_module_dtcs_uds(
+    client: ELM327Client,
+    module_id: str,
+    tx_override: Optional[str] = None,
+    rx_override: Optional[str] = None,
+    confirm_srs_clear: bool = False,
+) -> dict:
     """Attempt UDS 0x14 FF FF FF (ClearDiagnosticInformation) on a specific Nissan module."""
     mod = next((m for m in NISSAN_MODULES if m["id"] == module_id), None)
     if not mod:
@@ -468,6 +479,15 @@ async def clear_module_dtcs_uds(client: ELM327Client, module_id: str, tx_overrid
         attempts = [(mod["tx"], mod["rx"])]
         if mod.get("alt_tx") and mod.get("alt_rx"):
             attempts.append((mod["alt_tx"], mod["alt_rx"]))
+
+    # Defense-in-depth guard: block any SRS clear unless explicitly confirmed
+    first_tx, first_rx = attempts[0]
+    if module_id == "SRS" or is_srs_target(first_tx, first_rx):
+        allowed, reason = validate_srs_uds_command(
+            "14FFFFFF", first_tx, first_rx, confirm_srs_clear=confirm_srs_clear, source="api"
+        )
+        if not allowed:
+            return {"success": False, "blocked": True, "module": module_id, "message": reason}
 
     try:
         for tx, rx in attempts:
@@ -580,7 +600,7 @@ async def discover_can_modules_safe(client: ELM327Client) -> dict:
             responded_tp = any("7E00" in p or p.startswith("7F3E") for p in tp_payloads)
 
             # Also try 22 F190 directly (some ECUs answer 22 without 3E)
-            f190 = await _read_single_did(client, "F190", expected_rx=rx)
+            f190 = await _read_single_did(client, "F190", expected_rx=rx, tx_id=tx)
             if not responded_tp and not f190:
                 continue
 
@@ -588,7 +608,7 @@ async def discover_can_modules_safe(client: ELM327Client) -> dict:
             if f190:
                 ident["F190"] = f190["ascii"] or f190["hex"]
             for did in ("F187", "F18A", "F197"):
-                val = await _read_single_did(client, did, expected_rx=rx)
+                val = await _read_single_did(client, did, expected_rx=rx, tx_id=tx)
                 if val:
                     ident[did] = val["ascii"] or val["hex"]
 
@@ -674,7 +694,7 @@ async def inspect_srs_deep(
             # 1. ECU Identification DIDs
             ecu_info = []
             for did, label in SRS_INFO_DIDS:
-                val = await _read_single_did(client, did, expected_rx=active_rx)
+                val = await _read_single_did(client, did, expected_rx=active_rx, tx_id=active_tx)
                 if val:
                     ecu_info.append({
                         "did": did,
