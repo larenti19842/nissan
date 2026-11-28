@@ -51,6 +51,7 @@
       <button class="tab" data-tab="modules">Módulos y Airbag (UDS)</button>
       <button class="tab" data-tab="service">Reseteos y Reparación</button>
       <button class="tab" data-tab="console">Consola AT / UDS</button>
+      <button class="tab" data-tab="manuals">Manuales</button>
     </nav>
 
     <!-- Main Content -->
@@ -336,9 +337,27 @@
           </form>
         </div>
       </section>
+
+      <!-- TAB 6: MANUALES OFFLINE -->
+      <section id="tab-manuals" class="tab-panel">
+        <div class="card manuals-toolbar">
+          <div class="action-banner">
+            <div class="btn-group">
+              <button class="btn btn-secondary manual-subtab active" data-subtab="app">1. Manual de Uso de la App</button>
+              <button class="btn btn-secondary manual-subtab" data-subtab="physical">2. Manual de Revisión Física y Pruebas</button>
+            </div>
+            <div class="btn-group" style="align-items:center;">
+              <input id="manualsSearch" type="text" placeholder="Buscar en manuales (ej. CPA, 2.2, 19 06, guantera)..." style="min-width:260px;" />
+              <button id="btnPrintManual" class="btn btn-ghost">Imprimir / Guardar PDF</button>
+            </div>
+          </div>
+        </div>
+        <div id="manualsContentHost"></div>
+      </section>
     </main>
   </div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/manuals.js"></script>
 </body>
 </html>
