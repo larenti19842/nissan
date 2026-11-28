@@ -179,7 +179,7 @@ describa procedimientos físicos sobre el sistema SRS **debe incluir**:
 | Requiere inspección visual directa | `[VERIFICAR EN EL VEHÍCULO]` |
 
 Ejemplos de datos actualmente `[NO VERIFICADO]`:
-- Par SRS `0x752` / `0x772` hasta la primera captura real de respuesta.
+- Par SRS `0x752` / `0x772` — `[VERIFICADO: respuesta positiva 0x54 en captura real 2026-11-28]`.
 - Existencia de conectores intermedios en el mazo del tablero Mercosur 2022.
 
 ---

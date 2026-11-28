@@ -4,6 +4,7 @@ deterministic ISO 14229 parsers (19 02, 19 03, 19 04, 19 06, 19 0A, 22 F1xx),
 strict CAN RX attribution, and safe read-only SRS forensic inspection.
 """
 
+import asyncio
 from datetime import datetime
 import json
 from pathlib import Path
@@ -581,35 +582,41 @@ async def monitor_srs_live_once(
     """
     Poll SRS module UDS 19 02 FF to check TestFailed bit 0 and Confirmed bit 3.
     Note: Some SRS ECUs latch TestFailed for the entire ignition cycle (require IGN OFF->ON to re-test).
+    Retries once per candidate with TesterPresent wake-up if first attempt gets NO DATA.
     """
     candidates = get_srs_candidates(tx, rx)
+    max_attempts = 2
     try:
         for cand_tx, cand_rx in candidates:
-            await client.set_can_target(cand_tx, cand_rx)
-            try:
-                await _enter_extended_session(client, expected_rx=cand_rx)
-                for sub in ("1902FF", "190209", "190208"):
-                    raw = await client.send_command(sub, timeout=2.5)
-                    if client.is_error_response(raw):
-                        continue
-                    payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
-                    if check_uds_negative_response(payloads, "19"):
-                        continue
+            for attempt in range(max_attempts):
+                await client.set_can_target(cand_tx, cand_rx)
+                try:
+                    if attempt > 0:
+                        await asyncio.sleep(0.3)
+                        await client.send_command("3E00", timeout=0.8)
+                    await _enter_extended_session(client, expected_rx=cand_rx)
+                    for sub in ("1902FF", "190209", "190208"):
+                        raw = await client.send_command(sub, timeout=3.0)
+                        if client.is_error_response(raw):
+                            continue
+                        payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
+                        if check_uds_negative_response(payloads, "19"):
+                            continue
 
-                    dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
-                    any_active = any(d.get("test_failed", False) for d in dtcs)
-                    return {
-                        "reachable": True,
-                        "tx": cand_tx,
-                        "rx": cand_rx,
-                        "availability_mask": avail_mask,
-                        "dtcs": dtcs,
-                        "circuit_ok_now": not any_active,
-                        "can_clear_permanently": (len(dtcs) > 0 and not any_active),
-                        "raw": raw,
-                    }
-            finally:
-                await _exit_session(client)
+                        dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
+                        any_active = any(d.get("test_failed", False) for d in dtcs)
+                        return {
+                            "reachable": True,
+                            "tx": cand_tx,
+                            "rx": cand_rx,
+                            "availability_mask": avail_mask,
+                            "dtcs": dtcs,
+                            "circuit_ok_now": not any_active,
+                            "can_clear_permanently": (len(dtcs) > 0 and not any_active),
+                            "raw": raw,
+                        }
+                finally:
+                    await _exit_session(client)
 
         return {
             "reachable": False,
@@ -707,6 +714,8 @@ async def inspect_srs_deep(
     """
     candidates = get_srs_candidates(tx, rx)
     timestamp = datetime.now().isoformat(timespec="seconds")
+    max_attempts = 2  # Up to 2 attempts per candidate pair (retry with TesterPresent wake-up)
+    debug_attempts: list[dict] = []
     try:
         active_tx, active_rx = None, None
         session_used = "01"
@@ -715,30 +724,45 @@ async def inspect_srs_deep(
         raw_dtc = ""
 
         for cand_tx, cand_rx in candidates:
-            await client.set_can_target(cand_tx, cand_rx)
-            try:
-                session_used = await _enter_extended_session(client, expected_rx=cand_rx)
-                for sub in ("1902FF", "190209", "190208"):
-                    raw = await client.send_command(sub, timeout=2.5)
-                    if client.is_error_response(raw):
-                        continue
-                    payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
-                    if not check_uds_negative_response(payloads, "19"):
-                        active_tx, active_rx = cand_tx, cand_rx
-                        raw_dtc = raw
-                        dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
+            for attempt in range(max_attempts):
+                await client.set_can_target(cand_tx, cand_rx)
+                attempt_log: dict = {"tx": cand_tx, "rx": cand_rx, "attempt": attempt + 1, "responses": []}
+                try:
+                    # On retry, send TesterPresent (3E 00) as a wake-up probe with a small delay
+                    if attempt > 0:
+                        await asyncio.sleep(0.3)
+                        tp_raw = await client.send_command("3E00", timeout=0.8)
+                        attempt_log["tester_present"] = tp_raw
+
+                    session_used = await _enter_extended_session(client, expected_rx=cand_rx)
+                    attempt_log["session"] = session_used
+                    for sub in ("1902FF", "190209", "190208"):
+                        raw = await client.send_command(sub, timeout=3.0)
+                        attempt_log["responses"].append({"sub": sub, "raw": raw[:120] if raw else ""})
+                        if client.is_error_response(raw):
+                            continue
+                        payloads = strip_can_header_and_reassemble(raw, expected_rx=cand_rx)
+                        if not check_uds_negative_response(payloads, "19"):
+                            active_tx, active_rx = cand_tx, cand_rx
+                            raw_dtc = raw
+                            dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=cand_rx)
+                            break
+                    debug_attempts.append(attempt_log)
+                    if active_tx:
                         break
+                finally:
+                    if not active_tx:
+                        await _exit_session(client)
                 if active_tx:
                     break
-            finally:
-                if not active_tx:
-                    await _exit_session(client)
 
         if not active_tx or not active_rx:
+            tried_pairs = ", ".join(f"{c[0]}/{c[1]}" for c in candidates)
             return {
                 "reachable": False,
                 "timestamp": timestamp,
-                "warning": "No se detectó respuesta del módulo SRS en 752/772, 770/778, 744/764 ni 768/76C.",
+                "warning": f"No se detectó respuesta del módulo SRS en {tried_pairs}.",
+                "debug_attempts": debug_attempts,
             }
 
         prof = load_can_profile()

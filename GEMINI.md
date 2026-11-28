@@ -154,7 +154,7 @@ dist/
 ## Notas de plataforma
 
 - **Vehículo:** Nissan Kicks 2022 MT — P15 — HR16DE 1.6L — Mercosur/Argentina
-- **SRS ACU TX/RX por defecto:** `0x752` / `0x772` `[NO VERIFICADO EN EL VEHÍCULO]`
+- **SRS ACU TX/RX por defecto:** `0x752` / `0x772` `[VERIFICADO: respuesta positiva 0x54 en captura real 2026-11-28]`
 - **DTC activo:** `B0010-13` (bytes UDS `80 10 13`) — Circuit Open — squib del
   airbag frontal del acompañante, Stage 1
 - **ELM327:** WiFi económico, sin DHCP fijo; configurar IP estática Windows

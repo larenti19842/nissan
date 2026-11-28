@@ -305,11 +305,14 @@ async def srs_live_monitor(tx: Optional[str] = None, rx: Optional[str] = None):
     if state.mode == "simulator":
         return state.sim.get_srs_monitor()
 
+    state.telemetry_paused = True
     async with state.busy_exclusive:
         try:
             return await monitor_srs_live_once(state.elm, tx=tx, rx=rx)
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
+        finally:
+            state.telemetry_paused = False
 
 
 class CanProfileUpdate(BaseModel):
@@ -406,7 +409,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             ign = "KOEO (Contacto ON, Motor detenido)"
         res["battery_voltage"] = volt
         res["ignition_state"] = ign
-        res["ecm_vin"] = ecm_vin
+        res["ecm_vin"] = ecm_vin or state.vin
         return res
 
     if state.mode == "simulator":
@@ -415,6 +418,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         state.last_srs_capture = res
         return res
 
+    state.telemetry_paused = True
     async with state.busy_exclusive:
         try:
             live = dict(state.last_live)
@@ -429,6 +433,8 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             return res
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
+        finally:
+            state.telemetry_paused = False
 
 
 @app.get("/api/nissan/srs/export")
