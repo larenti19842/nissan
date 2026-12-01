@@ -18,11 +18,20 @@ def build_forensic_txt_report(capture: dict, wiggle_summary: Optional[dict] = No
     else:
         vin_cmp = "No verificable (falta uno de los VIN)"
 
+    vp = capture.get("vehicle_profile") or {}
+    vp_model = vp.get("model") or "Nissan Kicks 1.6 Advance MT 2022"
+    vp_platform = vp.get("platform") or "P15 · Brasil · HR16DE"
+    vp_vin = vp.get("vin_chassis") or "No cargado"
+    vp_plate = vp.get("plate") or "—"
+    vp_km = f"{vp['odometer_km']:,} km".replace(",", ".") if vp.get("odometer_km") is not None else "—"
+
     sup = capture.get("supported_info") or {}
     lines = [
         "======================================================================",
-        "CONSTANCIA TÉCNICA FORENSE SRS / AIRBAG — NISSAN KICKS 2022 MT (P15)",
+        "CONSTANCIA TÉCNICA FORENSE SRS / AIRBAG — NISSAN KICKS 1.6 ADVANCE MT 2022",
         "======================================================================",
+        f"Vehículo: {vp_model} ({vp_platform})",
+        f"VIN Chasis [PERFIL LOCAL]: {vp_vin} | Patente: {vp_plate} | Odómetro: {vp_km}",
         f"Fecha y hora captura: {capture.get('timestamp') or datetime.now().isoformat(timespec='seconds')}",
         f"Canal CAN SRS que respondió: TX {capture.get('tx', '—')} / RX {capture.get('rx', '—')} (Sesión {capture.get('session_used', '—')})",
         f"Voltaje batería/ECU: {capture.get('battery_voltage', '—')} V | Estado ignición: {capture.get('ignition_state', '—')}",

@@ -2,10 +2,10 @@
 
 ## Descripción del proyecto
 
-Escáner de diagnóstico automotriz para Nissan Kicks 2022 MT (plataforma P15,
-motor HR16DE 1.6L, Argentina/Mercosur). Usa un adaptador ELM327 WiFi conectado
-al puerto OBD-II del vehículo y se comunica mediante UDS ISO 14229-1 sobre
-ISO-TP ISO 15765-2 con CAN 11-bit a 500 kbps.
+Escáner de diagnóstico automotriz **dedicado exclusivamente a Nissan Kicks 1.6 Advance MT 2022**
+(plataforma P15, Brasil/Mercosur, motor HR16DE 1.6L, sin CVT, sin radar ADAS Exclusive,
+sin SGW). Usa un adaptador ELM327 WiFi conectado al puerto OBD-II del vehículo y se
+comunica mediante UDS ISO 14229-1 sobre ISO-TP ISO 15765-2 con CAN 11-bit a 500 kbps.
 
 **Falla activa de referencia:** `B0010-13` — Passenger Frontal Stage 1
 Deployment Control – Circuit Open (SRS ACU, ID CAN `0x752`, respuesta `0x772`).
@@ -37,16 +37,21 @@ backend/
   diagnostics.py     # Interpretación de DTCs y guía contextual B0010-xx
   diff_tool.py       # Comparador byte a byte de capturas HEX
   report_builder.py  # Exporta TXT forense y CSV de capturas
+  storage.py         # Persistencia local SQLite (data/kicks.db): perfil vehículo e historial
   simulator.py       # NissanKicksSimulator: mock ELM327 completo para tests
+  ai/
+    copilot.py       # Copiloto IA estrictamente Read-Only (Gemini/Ollama/OpenAI vía httpx)
 
 tests/
-  test_api_endpoints.py    # Flujo completo FastAPI + simulador
-  test_diff_and_report.py  # diff_tool, report_builder, guía diagnóstica
-  test_elm327_nrc.py       # NRC 0x78, timeout, restauración de header CAN
-  test_isotp.py            # Ensamblado ISO-TP: single/multi frame, edge cases
-  test_manuals.py          # Presencia de contenido crítico en manuals.js
-  test_srs_guard.py        # Bloqueos, normalización, aislamiento de consola
-  test_uds_decoders.py     # Parseo de respuestas UDS Service 19 y sesiones
+  test_api_endpoints.py             # Flujo completo FastAPI + simulador
+  test_diff_and_report.py           # diff_tool, report_builder, guía diagnóstica
+  test_elm327_nrc.py                # NRC 0x78, timeout, restauración de header CAN
+  test_isotp.py                     # Ensamblado ISO-TP: single/multi frame, edge cases
+  test_manuals.py                   # Presencia de contenido crítico en manuals.js
+  test_srs_guard.py                 # Bloqueos, normalización, aislamiento de consola
+  test_uds_decoders.py              # Parseo de respuestas UDS Service 19 y sesiones
+  test_vehicle_profile_and_storage.py # Perfil local Kicks Advance MT y SQLite scan_sessions
+  test_ai_copilot.py                # Copiloto IA Read-Only (mocks httpx) y Topología CAN
 ```
 
 ### Estado en `AppState` (singleton FastAPI, `backend/main.py`)

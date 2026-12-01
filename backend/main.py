@@ -36,6 +36,14 @@ from .srs_guard import (
     normalize_command,
     validate_srs_uds_command,
 )
+from .storage import (
+    get_latest_modules_snapshot,
+    get_scan_session,
+    get_vehicle_profile,
+    list_scan_sessions,
+    save_scan_session,
+    update_vehicle_profile,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -57,6 +65,8 @@ class AppState:
         self.last_srs_capture: Optional[dict] = None
         self.telemetry_paused: bool = False
         self.raw_vin_resp: str = ""
+        self.db_path: Optional[Path] = None
+        self.last_modules_scan: list[dict] = []
 
 
 state = AppState()
@@ -73,6 +83,13 @@ class RawCommandRequest(BaseModel):
     advanced_unlock: bool = False
 
 
+class VehicleProfileUpdate(BaseModel):
+    vin_chassis: Optional[str] = None
+    plate: Optional[str] = None
+    odometer_km: Optional[int] = None
+    service_notes: Optional[str] = None
+
+
 @app.get("/")
 async def index():
     return FileResponse(str(STATIC_DIR / "index.html"))
@@ -80,6 +97,9 @@ async def index():
 
 @app.get("/api/status")
 async def get_status():
+    prof = get_vehicle_profile(state.db_path)
+    effective_vin = state.vin or prof.get("vin_chassis") or ""
+    vin_source = "ecm" if state.vin else ("manual" if prof.get("vin_chassis") else "")
     return {
         "mode": state.mode,
         "connected": state.mode != "disconnected",
@@ -87,9 +107,38 @@ async def get_status():
         "port": state.elm.port,
         "adapter_version": "ELM327 v1.5 (SIMULADOR)" if state.mode == "simulator" else state.elm.adapter_version,
         "protocol": "ISO 15765-4 (CAN 11/500)" if state.mode == "simulator" else state.elm.protocol_name,
-        "vin": state.vin,
-        "vehicle": "Nissan Kicks 2022 MT (HR16DE 1.6L - Argentina)",
+        "vin": effective_vin,
+        "vin_source": vin_source,
+        "vehicle": f"{prof['model']} ({prof['platform']})",
+        "vehicle_profile": prof,
     }
+
+
+@app.get("/api/vehicle/profile")
+async def api_get_vehicle_profile():
+    return get_vehicle_profile(state.db_path)
+
+
+@app.put("/api/vehicle/profile")
+async def api_update_vehicle_profile(req: VehicleProfileUpdate):
+    try:
+        updates = req.model_dump(exclude_unset=True)
+        return update_vehicle_profile(updates, db_path=state.db_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/history/scans")
+async def api_list_scan_history(limit: int = 20, kind: Optional[str] = None):
+    return {"scans": list_scan_sessions(limit=limit, kind=kind, db_path=state.db_path)}
+
+
+@app.get("/api/history/scans/{scan_id}")
+async def api_get_scan_history_item(scan_id: int):
+    item = get_scan_session(scan_id, db_path=state.db_path)
+    if not item:
+        raise HTTPException(status_code=404, detail="Sesión de escaneo no encontrada")
+    return item
 
 
 @app.post("/api/connect")
@@ -247,7 +296,10 @@ async def scan_nissan_modules():
     if state.mode == "disconnected":
         raise HTTPException(status_code=400, detail="Scanner no conectado")
     if state.mode == "simulator":
-        return {"modules": state.sim.scan_all_modules()}
+        mods = state.sim.scan_all_modules()
+        state.last_modules_scan = mods
+        save_scan_session("modules", {"modules": mods}, summary=_summarize_modules_scan(mods), db_path=state.db_path)
+        return {"modules": mods}
 
     async with state.busy_exclusive:
         results = []
@@ -255,6 +307,8 @@ async def scan_nissan_modules():
             for mod in NISSAN_MODULES:
                 res = await probe_and_read_module(state.elm, mod)
                 results.append(res)
+            state.last_modules_scan = results
+            save_scan_session("modules", {"modules": results}, summary=_summarize_modules_scan(results), db_path=state.db_path)
             return {"modules": results}
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
@@ -417,6 +471,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         res["ignition_state"] = ign
         resolved_vin = ecm_vin or state.vin
         res["ecm_vin"] = resolved_vin
+        res["vehicle_profile"] = get_vehicle_profile(state.db_path)
         raw_vin_val = raw_ecm_vin or state.raw_vin_resp or "NO_ATTEMPT"
         if not resolved_vin:
             # Check if ECM returned 0902 response with 17 null bytes (VIN not programmed)
@@ -437,6 +492,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         live = state.sim.get_live_data()
         res = _enrich_capture(state.sim.inspect_srs_deep(), live, state.vin)
         state.last_srs_capture = res
+        save_scan_session("srs_deep", res, summary=_summarize_srs_capture(res), db_path=state.db_path)
         return res
 
     state.telemetry_paused = True
@@ -462,6 +518,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             res = await inspect_srs_deep(state.elm, tx=tx, rx=rx)
             res = _enrich_capture(res, live, state.vin, raw_ecm_vin)
             state.last_srs_capture = res
+            save_scan_session("srs_deep", res, summary=_summarize_srs_capture(res), db_path=state.db_path)
             return res
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
@@ -487,6 +544,19 @@ async def diff_srs_captures(req: DiffRequest):
     return diff_hex_records(req.hex_a, req.hex_b)
 
 
+def _summarize_modules_scan(modules: list[dict]) -> str:
+    reachable = sum(1 for m in modules if m.get("reachable"))
+    total_dtcs = sum(len(m.get("dtcs") or []) for m in modules)
+    return f"{reachable}/{len(modules)} módulos respondieron · {total_dtcs} DTC(s)"
+
+
+def _summarize_srs_capture(res: dict) -> str:
+    if not res.get("reachable"):
+        return "SRS sin respuesta"
+    codes = [d.get("code") for d in (res.get("dtcs") or []) if d.get("code")]
+    return f"SRS {res.get('tx')}/{res.get('rx')}: " + (", ".join(codes) if codes else "0 DTCs")
+
+
 @app.post("/api/diagnostics/auto")
 async def automated_diagnostics():
     if state.mode == "disconnected":
@@ -497,7 +567,15 @@ async def automated_diagnostics():
         obd = state.sim.get_obd_dtcs()
         mods = state.sim.scan_all_modules()
         report = run_automated_diagnostics(live, obd, mods)
-        return {"live": live, "obd": obd, "modules": mods, "report": report}
+        state.last_modules_scan = mods
+        payload = {"live": live, "obd": obd, "modules": mods, "report": report}
+        save_scan_session(
+            "auto",
+            payload,
+            summary=f"Puntaje {report.get('health_score', '—')}/100 · {_summarize_modules_scan(mods)}",
+            db_path=state.db_path,
+        )
+        return payload
 
     async with state.busy_exclusive:
         try:
@@ -516,7 +594,15 @@ async def automated_diagnostics():
                 mods.append(await probe_and_read_module(state.elm, mod))
             await state.elm.reset_can_target()
             report = run_automated_diagnostics(live, obd, mods)
-            return {"live": live, "obd": obd, "modules": mods, "report": report}
+            state.last_modules_scan = mods
+            payload = {"live": live, "obd": obd, "modules": mods, "report": report}
+            save_scan_session(
+                "auto",
+                payload,
+                summary=f"Puntaje {report.get('health_score', '—')}/100 · {_summarize_modules_scan(mods)}",
+                db_path=state.db_path,
+            )
+            return payload
         except ELM327Error as e:
             raise HTTPException(status_code=502, detail=str(e))
 

@@ -62,6 +62,12 @@ function updateStatusUI(status) {
   }
 
   $("infoVin").textContent = status.vin || "—";
+  if ($("infoVinSource")) {
+    $("infoVinSource").textContent = status.vin_source === "manual" ? "[Local]" : status.vin_source === "ecm" ? "[ECM]" : "";
+  }
+  if (status.vehicle_profile) {
+    renderVehicleProfile(status.vehicle_profile);
+  }
   $("infoAdapter").textContent = status.adapter_version || "—";
   $("infoProtocol").textContent = status.protocol || "—";
   if (status.mode === "simulator") {
@@ -871,7 +877,68 @@ document.querySelectorAll(".btn-qcmd").forEach((btn) => {
   btn.addEventListener("click", () => runConsoleCommand(btn.dataset.cmd));
 });
 
+// --- Local Vehicle Profile (Kicks 1.6 Advance MT) ---
+function renderVehicleProfile(prof) {
+  if (!prof) return;
+  if ($("infoVehicle")) {
+    $("infoVehicle").textContent = `${prof.model} (P15 · Brasil · HR16DE)`;
+  }
+  if ($("infoPlateKm")) {
+    const plate = prof.plate || "Sin patente";
+    const km = prof.odometer_km !== null && prof.odometer_km !== undefined ? `${Number(prof.odometer_km).toLocaleString("es-AR")} km` : "— km";
+    $("infoPlateKm").textContent = `${plate} · ${km}`;
+  }
+  if ($("vpVin") && document.activeElement !== $("vpVin")) $("vpVin").value = prof.vin_chassis || "";
+  if ($("vpPlate") && document.activeElement !== $("vpPlate")) $("vpPlate").value = prof.plate || "";
+  if ($("vpOdometer") && document.activeElement !== $("vpOdometer")) {
+    $("vpOdometer").value = prof.odometer_km !== null && prof.odometer_km !== undefined ? prof.odometer_km : "";
+  }
+  if ($("vpNotes") && document.activeElement !== $("vpNotes")) $("vpNotes").value = prof.service_notes || "";
+}
+
+if ($("btnToggleVehicleProfile")) {
+  $("btnToggleVehicleProfile").addEventListener("click", () => {
+    $("vehicleProfilePanel").classList.toggle("hidden");
+  });
+}
+if ($("btnCloseVehicleProfile")) {
+  $("btnCloseVehicleProfile").addEventListener("click", () => {
+    $("vehicleProfilePanel").classList.add("hidden");
+  });
+}
+if ($("vehicleProfileForm")) {
+  $("vehicleProfileForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const kmRaw = $("vpOdometer").value.trim();
+    const payload = {
+      vin_chassis: $("vpVin").value.trim(),
+      plate: $("vpPlate").value.trim(),
+      odometer_km: kmRaw === "" ? null : parseInt(kmRaw, 10),
+      service_notes: $("vpNotes").value.trim(),
+    };
+    try {
+      const saved = await api("/api/vehicle/profile", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      renderVehicleProfile(saved);
+      const status = await api("/api/status");
+      updateStatusUI(status);
+      $("vpSaveMsg").textContent = "Perfil guardado";
+      setTimeout(() => {
+        if ($("vpSaveMsg")) $("vpSaveMsg").textContent = "";
+      }, 2500);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
 // Init on load
+api("/api/vehicle/profile")
+  .then((p) => renderVehicleProfile(p))
+  .catch(() => {});
+
 api("/api/nissan/can/profile")
   .then((p) => {
     if (p && p.srs_tx && p.srs_rx) {

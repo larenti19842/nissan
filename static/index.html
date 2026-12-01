@@ -13,8 +13,8 @@
       <div class="brand">
         <div class="brand-badge">NISSAN</div>
         <div>
-          <h1>KICKS 2022 MT <span class="pro-tag">PRO SCANNER</span></h1>
-          <p class="subtitle">Motor HR16DE 1.6L · Argentina · ELM327 WiFi + UDS</p>
+          <h1>KICKS 1.6 ADVANCE MT 2022 <span class="pro-tag">PRO SCANNER</span></h1>
+          <p class="subtitle">P15 · Brasil · Motor HR16DE 1.6L · ELM327 WiFi + UDS</p>
         </div>
       </div>
 
@@ -38,10 +38,47 @@
 
     <!-- Vehicle Info Strip -->
     <div class="vehicle-strip">
-      <div><strong>Vehículo:</strong> <span id="infoVehicle">Nissan Kicks 2022 MT (HR16DE)</span></div>
-      <div><strong>VIN:</strong> <span id="infoVin">—</span></div>
+      <div><strong>Vehículo:</strong> <span id="infoVehicle">Nissan Kicks 1.6 Advance MT 2022 (P15 · Brasil · HR16DE)</span></div>
+      <div><strong>VIN:</strong> <span id="infoVin">—</span> <span id="infoVinSource" class="vin-source-tag"></span></div>
+      <div><strong>Patente / Km:</strong> <span id="infoPlateKm">—</span></div>
       <div><strong>Adaptador:</strong> <span id="infoAdapter">—</span></div>
       <div><strong>Protocolo:</strong> <span id="infoProtocol">—</span></div>
+      <div style="margin-left:auto;">
+        <button id="btnToggleVehicleProfile" class="btn btn-ghost btn-sm" type="button">Perfil Vehículo</button>
+      </div>
+    </div>
+
+    <!-- Collapsible Local Vehicle Profile Panel -->
+    <div id="vehicleProfilePanel" class="card vehicle-profile-panel hidden">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <h3 style="margin-bottom:2px;">Perfil Local — Nissan Kicks 1.6 Advance MT 2022 (P15 · Brasil)</h3>
+          <p class="subtitle">Guardado localmente en SQLite (<code>data/kicks.db</code>, nunca se sube a Git). Útil cuando ECM <code>0902</code> y SRS <code>F190</code> devuelven ceros.</p>
+        </div>
+        <button id="btnCloseVehicleProfile" class="btn btn-ghost btn-sm" type="button">Cerrar</button>
+      </div>
+      <form id="vehicleProfileForm" class="profile-grid">
+        <div>
+          <label for="vpVin">VIN Chasis (17 caracteres)</label>
+          <input id="vpVin" type="text" maxlength="20" placeholder="Ej: 94DBCAN15N..." />
+        </div>
+        <div>
+          <label for="vpPlate">Patente / Dominio</label>
+          <input id="vpPlate" type="text" maxlength="16" placeholder="Ej: AF123BC" />
+        </div>
+        <div>
+          <label for="vpOdometer">Kilometraje (km)</label>
+          <input id="vpOdometer" type="number" min="0" placeholder="Ej: 24500" />
+        </div>
+        <div class="profile-notes-wrap">
+          <label for="vpNotes">Notas de mantenimiento / historial</label>
+          <input id="vpNotes" type="text" placeholder="Ej: Service 20k km, testigo SRS B0010-13 intermitente..." />
+        </div>
+        <div style="display:flex;align-items:flex-end;gap:8px;">
+          <button type="submit" id="btnSaveVehicleProfile" class="btn btn-primary">Guardar Perfil</button>
+          <span id="vpSaveMsg" class="subtitle"></span>
+        </div>
+      </form>
     </div>
 
     <!-- Navigation Tabs -->
