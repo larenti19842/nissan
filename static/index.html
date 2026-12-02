@@ -285,6 +285,18 @@
           <div id="diffOutput" class="hidden"></div>
         </div>
 
+        <!-- HISTORIAL DE CAPTURAS SQLITE -->
+        <div class="card">
+          <div class="action-banner" style="margin-bottom:10px;">
+            <div>
+              <h3>Historial de Capturas Guardadas (SQLite)</h3>
+              <p class="subtitle">Sesiones guardadas en <code>data/kicks.db</code>. Disponible incluso sin conexión al ELM327 para comparar tramas <code>19 04</code> / <code>19 06</code>.</p>
+            </div>
+            <button id="btnRefreshHistory" class="btn btn-ghost btn-sm" type="button">Actualizar Historial</button>
+          </div>
+          <div id="scanHistoryList" class="subtitle">Cargando historial...</div>
+        </div>
+
         <div id="obdDtcBox" class="card hidden">
           <h3>Códigos OBD-II Estándar (Motor / Emisiones)</h3>
           <div id="obdDtcContent"></div>

@@ -129,12 +129,26 @@ def run_automated_diagnostics(live: dict, obd_dtcs: dict, modules: list[dict]) -
             extra = ""
             if mod["id"] == "SRS":
                 base_code = d.get("base_code", "")
+                is_historic = d.get("test_failed") is False
+                state_hint = (
+                    " Falla histórica/intermitente (TestFailed=0 ahora): exportar Constancia Forense antes de borrar."
+                    if is_historic
+                    else " Falla ACTIVA (TestFailed=1): borrar el DTC no mantendrá la luz apagada hasta reparar el circuito."
+                )
                 if base_code in ("B0010", "B0011"):
-                    extra = " Nota Airbag Acompañante: circuito del airbag frontal del pasajero (tablero/detrás de la guantera). Si está activo, borrar el DTC no mantendrá la luz apagada; revisar conector amarillo/CPA y arnés (batería desconectada 3–10 min)."
+                    extra = (
+                        " Nota Airbag Acompañante: circuito del airbag frontal del pasajero (tablero/detrás de la guantera)."
+                        + state_hint
+                        + " Revisar conector amarillo/CPA y arnés con batería desconectada mínimo 10 min."
+                    )
                 elif base_code in ("B0001", "B0002", "B1049", "B1054"):
-                    extra = " Nota Airbag Conductor: revisar cinta espiral (clockspring) y conectores bajo columna de dirección (batería desconectada 3–10 min)."
+                    extra = (
+                        " Nota Airbag Conductor: revisar cinta espiral (clockspring) y conectores bajo columna de dirección"
+                        " (batería desconectada mínimo 10 min)."
+                        + state_hint
+                    )
                 else:
-                    extra = " Nota Airbag: si existe falla física activa, borrar el DTC no mantendrá la luz apagada hasta reparar el circuito."
+                    extra = " Nota Airbag:" + state_hint
             findings.append({
                 "area": mod["name"],
                 "severity": sev,

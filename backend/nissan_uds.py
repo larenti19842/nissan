@@ -371,12 +371,22 @@ def _parse_19_04_snapshot(raw: str, expected_rx: Optional[str] = None) -> list[d
             num_dids = int(rest[2:4], 16)
             data_after = rest[4:]
             first_did = data_after[:4] if len(data_after) >= 4 else ""
-            records.append({
+            rec: dict = {
                 "record_num": f"0x{rec_num}",
                 "num_dids": num_dids,
                 "first_did_hint": first_did,
                 "raw_hex": rest,
-            })
+            }
+            # Bosch Kicks ACU (0285015638) stores DID 1000 (3 bytes u24) at start of 19 04 snapshot
+            if first_did == "1000" and len(data_after) >= 10:
+                val_hex = data_after[4:10]
+                u24 = int(val_hex, 16)
+                rec["did_1000_hex"] = val_hex
+                rec["did_1000_u24"] = u24
+                rec["did_1000_note"] = (
+                    f"[INFERIDO] Posible odómetro al grabarse la falla: {u24} km (verificar contra tablero)"
+                )
+            records.append(rec)
         elif rest:
             records.append({"raw_hex": rest})
     return records
@@ -565,36 +575,40 @@ async def clear_module_dtcs_uds(
 
     try:
         for tx, rx in attempts:
-            await client.set_can_target(tx, rx)
-            try:
-                await _enter_extended_session(client, expected_rx=rx)
-                raw = await client.send_command("14FFFFFF", timeout=3.5)
-                if client.is_error_response(raw):
-                    continue
+            for attempt in range(2):
+                await client.set_can_target(tx, rx, flow_control=(attempt == 0))
+                try:
+                    if attempt > 0:
+                        await asyncio.sleep(0.3)
+                        await client.send_command("3E00", timeout=1.5)
+                    await _enter_extended_session(client, expected_rx=rx)
+                    raw = await client.send_command("14FFFFFF", timeout=3.5)
+                    if client.is_error_response(raw):
+                        continue
 
-                payloads = strip_can_header_and_reassemble(raw, expected_rx=rx)
-                if any("54" in p for p in payloads):
-                    return {
-                        "success": True,
-                        "module": module_id,
-                        "tx": tx,
-                        "rx": rx,
-                        "raw": raw,
-                        "message": f"Comando aceptado por {mod['name']} en {tx}/{rx} (respuesta positiva 0x54). Si la falla física persiste, el testigo volverá a encenderse.",
-                    }
+                    payloads = strip_can_header_and_reassemble(raw, expected_rx=rx)
+                    if any("54" in p for p in payloads):
+                        return {
+                            "success": True,
+                            "module": module_id,
+                            "tx": tx,
+                            "rx": rx,
+                            "raw": raw,
+                            "message": f"Comando aceptado por {mod['name']} en {tx}/{rx} (respuesta positiva 0x54). Si la falla física persiste, el testigo volverá a encenderse.",
+                        }
 
-                nrc = check_uds_negative_response(payloads, "14")
-                if nrc:
-                    return {
-                        "success": False,
-                        "module": module_id,
-                        "tx": tx,
-                        "rx": rx,
-                        "raw": raw,
-                        "message": f"El módulo {mod['name']} ({tx}/{rx}) rechazó el borrado: {nrc['message']}",
-                    }
-            finally:
-                await _exit_session(client)
+                    nrc = check_uds_negative_response(payloads, "14")
+                    if nrc:
+                        return {
+                            "success": False,
+                            "module": module_id,
+                            "tx": tx,
+                            "rx": rx,
+                            "raw": raw,
+                            "message": f"El módulo {mod['name']} ({tx}/{rx}) rechazó el borrado: {nrc['message']}",
+                        }
+                finally:
+                    await _exit_session(client)
 
         return {
             "success": False,

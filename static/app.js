@@ -253,6 +253,7 @@ $("btnRunAuto").addEventListener("click", async () => {
 
     renderModules(res.modules);
     refreshCanTopology();
+    refreshScanHistory();
   } catch (err) {
     alert(err.message);
   } finally {
@@ -355,6 +356,7 @@ $("btnScanModules").addEventListener("click", async () => {
     const data = await api("/api/nissan/modules");
     renderModules(data.modules);
     refreshCanTopology();
+    refreshScanHistory();
   } catch (err) {
     alert(err.message);
   } finally {
@@ -659,7 +661,11 @@ $("btnDeepSrs").addEventListener("click", async () => {
           .map((e) => `Registro ${e.record}: hex <code>${e.hex}</code> (bytes dec: <b>${(e.bytes_dec || []).join(", ")}</b>)`)
           .join("<br/>") || "Sin datos extendidos (19 06 no soportado o vacío)";
         const snap = (d.snapshot_records || [])
-          .map((s) => `Rec ${s.record_num || "—"} (DIDs: ${s.num_dids ?? "—"}, primer DID: <code>${s.first_did_hint || "—"}</code>): <code>${s.raw_hex}</code>`)
+          .map(
+            (s) =>
+              `Rec ${s.record_num || "—"} (DIDs: ${s.num_dids ?? "—"}, primer DID: <code>${s.first_did_hint || "—"}</code>): <code>${s.raw_hex}</code>` +
+              (s.did_1000_note ? `<div style="color:var(--blue);margin-top:2px;">${escapeHtml(s.did_1000_note)}</div>` : "")
+          )
           .join("<br/>") || "Sin Snapshot (19 04 no soportado o vacío)";
         return `
           <div class="dtc-item" style="margin-top:8px;">
@@ -688,6 +694,7 @@ $("btnDeepSrs").addEventListener("click", async () => {
       ${dtcBlocks}
     `;
     refreshCanTopology();
+    refreshScanHistory();
   } catch (err) {
     alert(err.message);
   } finally {
@@ -1209,9 +1216,65 @@ if ($("btnAskCopilot")) {
   });
 }
 
+// --- Scan History Viewer (SQLite) ---
+async function loadHistoryCaptureToDiff(scanId, targetInputId) {
+  try {
+    const item = await api(`/api/history/scans/${scanId}`);
+    const dtcs = (item.payload && item.payload.dtcs) || [];
+    const hex = dtcs.length ? dtcs[0].snapshot_raw || dtcs[0].extended_raw || "" : "";
+    if (!hex) {
+      alert("Esta captura SRS no tiene trama 19 04 ni 19 06 almacenada.");
+      return;
+    }
+    $(targetInputId).value = hex;
+  } catch (err) {
+    alert(err.message);
+  }
+}
+window.loadHistoryCaptureToDiff = loadHistoryCaptureToDiff;
+
+async function refreshScanHistory() {
+  const host = $("scanHistoryList");
+  if (!host) return;
+  try {
+    const res = await api("/api/history/scans?limit=15");
+    const scans = res.scans || [];
+    if (!scans.length) {
+      host.innerHTML = `<div class="subtitle">Sin capturas guardadas todavía.</div>`;
+      return;
+    }
+    const rows = scans
+      .map((s) => {
+        const actions =
+          s.kind === "srs_deep"
+            ? `<button class="btn btn-ghost btn-sm" type="button" onclick="loadHistoryCaptureToDiff(${s.id}, 'diffHexA')">Diff A</button>
+               <button class="btn btn-ghost btn-sm" type="button" onclick="loadHistoryCaptureToDiff(${s.id}, 'diffHexB')">Diff B</button>`
+            : "—";
+        return `<tr>
+          <td>#${s.id}</td>
+          <td>${escapeHtml(s.created_at)}</td>
+          <td><code>${escapeHtml(s.kind)}</code></td>
+          <td>${escapeHtml(s.summary)}</td>
+          <td>${actions}</td>
+        </tr>`;
+      })
+      .join("");
+    host.innerHTML = `
+      <table class="did-table">
+        <thead><tr><th>ID</th><th>Fecha</th><th>Tipo</th><th>Resumen</th><th>Cargar en Diff</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  } catch (_) {}
+}
+
+if ($("btnRefreshHistory")) {
+  $("btnRefreshHistory").addEventListener("click", () => refreshScanHistory());
+}
+
 // Init on load
 loadAiConfig();
 refreshCanTopology();
+refreshScanHistory();
 api("/api/vehicle/profile")
   .then((p) => renderVehicleProfile(p))
   .catch(() => {});

@@ -52,10 +52,20 @@ def test_capture_to_csv_and_txt_report():
 
 
 def test_diagnostics_gives_b0010_specific_guidance():
-    rep = run_automated_diagnostics(
+    rep_active = run_automated_diagnostics(
         {"ecu_voltage": 12.5, "rpm": 0, "coolant_temp": 30, "stft_b1": 0.0, "ltft_b1": 0.0},
         {"stored": [], "pending": []},
-        [{"id": "SRS", "name": "SRS / Airbag (ACU)", "dtcs": [{"code": "B0010-13", "base_code": "B0010", "description": "Airbag acompañante", "status_text": "Activo"}]}],
+        [{"id": "SRS", "name": "SRS / Airbag (ACU)", "dtcs": [{"code": "B0010-13", "base_code": "B0010", "test_failed": True, "description": "Airbag acompañante", "status_text": "Activo"}]}],
     )
-    srs_finding = next(f for f in rep["findings"] if "B0010-13" in f["title"])
-    assert "guantera" in srs_finding["detail"] and "clockspring" not in srs_finding["detail"].lower()
+    srs_active = next(f for f in rep_active["findings"] if "B0010-13" in f["title"])
+    assert "guantera" in srs_active["detail"] and "clockspring" not in srs_active["detail"].lower()
+    assert "mínimo 10 min" in srs_active["detail"]
+    assert "ACTIVA" in srs_active["detail"]
+
+    rep_hist = run_automated_diagnostics(
+        {"ecu_voltage": 12.5, "rpm": 0, "coolant_temp": 30, "stft_b1": 0.0, "ltft_b1": 0.0},
+        {"stored": [], "pending": []},
+        [{"id": "SRS", "name": "SRS / Airbag (ACU)", "dtcs": [{"code": "B0010-13", "base_code": "B0010", "test_failed": False, "description": "Airbag acompañante", "status_text": "Confirmado"}]}],
+    )
+    srs_hist = next(f for f in rep_hist["findings"] if "B0010-13" in f["title"])
+    assert "histórica/intermitente" in srs_hist["detail"]

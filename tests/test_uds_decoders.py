@@ -210,3 +210,57 @@ def test_probe_and_read_module_rejects_unheaded_response():
     mod = {"id": "ABS", "name": "ABS / VDC", "tx": "740", "rx": "760", "alt_tx": None, "alt_rx": None, "notes": "test"}
     res = asyncio.run(probe_and_read_module(UnheadedClient(), mod))
     assert res["reachable"] is False
+
+
+def test_parse_19_04_real_kicks_snapshot_extracts_inferred_did_1000():
+    """Real Kicks Bosch ACU 19 04 snapshot: 01 02 1000 00B1F5 1001 0F -> u24 45557 [INFERIDO]."""
+    raw = "7721010590480101308\n772210102100000B1F5\n7722210010F"
+    records = _parse_19_04_snapshot(raw, expected_rx="772")
+    assert len(records) == 1
+    rec = records[0]
+    assert rec["record_num"] == "0x01"
+    assert rec["num_dids"] == 2
+    assert rec["first_did_hint"] == "1000"
+    assert rec["did_1000_hex"] == "00B1F5"
+    assert rec["did_1000_u24"] == 45557
+    assert "[INFERIDO]" in rec["did_1000_note"]
+
+
+def test_clear_module_dtcs_uds_retries_with_tester_present_on_no_data():
+    """When first 14FFFFFF gets NO DATA, clear_module_dtcs_uds retries with 3E00 and succeeds on 0x54."""
+    from backend.elm327 import ELM327Client
+    from backend.nissan_uds import clear_module_dtcs_uds
+
+    class RetryClearClient:
+        def __init__(self):
+            self.cmds = []
+            self.clear_calls = 0
+
+        @staticmethod
+        def is_error_response(r: str) -> bool:
+            return ELM327Client.is_error_response(r)
+
+        async def set_can_target(self, _tx, _rx, flow_control=True):
+            pass
+
+        async def reset_can_target(self):
+            pass
+
+        async def send_command(self, cmd: str, timeout: float = 3.0) -> str:
+            self.cmds.append(cmd)
+            if cmd == "1003":
+                return "772025003"
+            if cmd == "14FFFFFF":
+                self.clear_calls += 1
+                if self.clear_calls == 1:
+                    return "NO DATA"
+                return "772037F1478\n7720154"
+            if cmd == "3E00":
+                return "772027E00"
+            return "OK"
+
+    client = RetryClearClient()
+    res = asyncio.run(clear_module_dtcs_uds(client, "SRS", confirm_srs_clear=True))
+    assert res["success"] is True
+    assert client.clear_calls == 2
+    assert "3E00" in client.cmds
