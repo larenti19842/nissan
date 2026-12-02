@@ -608,6 +608,29 @@ async def generate_srs_report(req: ReportRequest):
     )
 
 
+def _upsert_srs_in_modules_scan(res: dict):
+    """Sync the SRS node inside state.last_modules_scan right after deep-inspect."""
+    if not res or not res.get("reachable"):
+        return
+    srs_entry = {
+        "id": "SRS",
+        "name": "SRS / Airbag (ACU)",
+        "tx": res.get("tx") or "752",
+        "rx": res.get("rx") or "772",
+        "reachable": True,
+        "dtcs": res.get("dtcs") or [],
+        "warning": res.get("warning") or "",
+        "notes": "Bosch 988205R10A / 0285015638",
+    }
+    scans = list(state.last_modules_scan or [])
+    idx = next((i for i, m in enumerate(scans) if m.get("id") == "SRS"), None)
+    if idx is not None:
+        scans[idx] = srs_entry
+    else:
+        scans.append(srs_entry)
+    state.last_modules_scan = scans
+
+
 @app.post("/api/nissan/srs/deep-inspect")
 async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
     if state.mode == "disconnected":
@@ -647,6 +670,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         live = state.sim.get_live_data()
         res = _enrich_capture(state.sim.inspect_srs_deep(), live, state.vin)
         state.last_srs_capture = res
+        _upsert_srs_in_modules_scan(res)
         save_scan_session("srs_deep", res, summary=_summarize_srs_capture(res), db_path=state.db_path)
         return res
 
@@ -673,6 +697,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             res = await inspect_srs_deep(state.elm, tx=tx, rx=rx)
             res = _enrich_capture(res, live, state.vin, raw_ecm_vin)
             state.last_srs_capture = res
+            _upsert_srs_in_modules_scan(res)
             save_scan_session("srs_deep", res, summary=_summarize_srs_capture(res), db_path=state.db_path)
             return res
         except ELM327Error as e:

@@ -205,3 +205,29 @@ def test_api_ai_analyze_works_disconnected_and_topology_colors(tmp_path, monkeyp
     assert by_id["ABS"]["status"] == "active"
     assert by_id["BCM"]["status"] == "offline"
     assert by_id["EPS"]["status"] == "offline"
+
+
+def test_deep_inspect_updates_srs_node_in_topology(tmp_path, monkeypatch):
+    monkeypatch.setattr(state, "db_path", tmp_path / "srs_topo.db")
+    monkeypatch.setattr(state, "last_modules_scan", [])
+    client = TestClient(app)
+    assert client.post("/api/connect", json={"mode": "simulator"}).status_code == 200
+
+    # Deep inspect with active fault -> SRS node becomes active (red)
+    d1 = client.post("/api/nissan/srs/deep-inspect")
+    assert d1.status_code == 200
+    topo1 = client.get("/api/nissan/topology").json()
+    srs1 = next(n for n in topo1["nodes"] if n["id"] == "SRS")
+    assert srs1["status"] == "active"
+    assert srs1["dtc_count"] == 1
+
+    # Toggle simulator SRS fault to historical (TestFailed=False) and re-run deep-inspect -> historic (yellow)
+    assert client.post("/api/nissan/srs/sim-toggle").status_code == 200
+    d2 = client.post("/api/nissan/srs/deep-inspect")
+    assert d2.status_code == 200
+    topo2 = client.get("/api/nissan/topology").json()
+    srs2 = next(n for n in topo2["nodes"] if n["id"] == "SRS")
+    assert srs2["status"] == "historic"
+    assert srs2["active_dtc_count"] == 0
+
+    client.post("/api/disconnect")

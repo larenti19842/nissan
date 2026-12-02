@@ -687,6 +687,7 @@ $("btnDeepSrs").addEventListener("click", async () => {
       ${supHtml}
       ${dtcBlocks}
     `;
+    refreshCanTopology();
   } catch (err) {
     alert(err.message);
   } finally {
