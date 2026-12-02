@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -23,7 +23,7 @@ from .ai import (
 from .diagnostics import run_automated_diagnostics
 from .diff_tool import capture_to_csv, diff_hex_records
 from .elm327 import ELM327Client, ELM327Error
-from .report_builder import build_forensic_txt_report
+from .report_builder import build_forensic_html_report, build_forensic_txt_report
 from .nissan_uds import (
     NISSAN_MODULES,
     clear_module_dtcs_uds,
@@ -612,6 +612,34 @@ async def generate_srs_report(req: ReportRequest):
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": "attachment; filename=constancia_forense_srs_kicks.txt"},
     )
+
+
+@app.get("/api/report/full-html", response_class=HTMLResponse)
+async def generate_full_html_report(autoprint: bool = False):
+    """Serve a complete A4 printable HTML/PDF technical report from current/SQLite captures (works offline)."""
+    prof = get_vehicle_profile(state.db_path)
+
+    srs_cap = state.last_srs_capture
+    if not srs_cap:
+        hist = list_scan_sessions(limit=1, kind="srs_deep", db_path=state.db_path)
+        if hist:
+            item = get_scan_session(hist[0]["id"], db_path=state.db_path)
+            srs_cap = item.get("payload") if item else None
+
+    modules_scan = list(state.last_modules_scan or [])
+    if not modules_scan:
+        snap = get_latest_modules_snapshot(state.db_path)
+        if snap and isinstance(snap.get("payload"), dict):
+            modules_scan = snap["payload"].get("modules") or []
+
+    html_doc = build_forensic_html_report(
+        vehicle_profile=prof,
+        srs_capture=srs_cap,
+        modules_scan=modules_scan,
+        live_telemetry=state.last_live,
+        autoprint=autoprint,
+    )
+    return HTMLResponse(content=html_doc)
 
 
 def _upsert_srs_in_modules_scan(res: dict):

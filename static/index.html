@@ -43,7 +43,8 @@
       <div><strong>Patente / Km:</strong> <span id="infoPlateKm">—</span></div>
       <div><strong>Adaptador:</strong> <span id="infoAdapter">—</span></div>
       <div><strong>Protocolo:</strong> <span id="infoProtocol">—</span></div>
-      <div style="margin-left:auto;">
+      <div style="margin-left:auto;display:flex;gap:6px;">
+        <button id="btnPrintFullPdfTop" class="btn btn-primary btn-sm" type="button">Informe PDF</button>
         <button id="btnToggleVehicleProfile" class="btn btn-ghost btn-sm" type="button">Perfil Vehículo</button>
       </div>
     </div>
@@ -258,6 +259,7 @@
               <button id="btnExportSrsJson" class="btn btn-secondary">Exportar Crudo JSON</button>
               <button id="btnExportSrsCsv" class="btn btn-secondary">Exportar Crudo CSV</button>
               <button id="btnExportSrsReport" class="btn btn-ghost">Exportar Constancia (.txt)</button>
+              <button id="btnExportSrsPdf" class="btn btn-primary" type="button">Imprimir / Guardar PDF</button>
             </div>
           </div>
           <div id="srsDeepOutput" class="hidden"></div>

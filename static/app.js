@@ -730,6 +730,16 @@ $("btnExportSrsReport").addEventListener("click", async () => {
   }
 });
 
+function openPrintablePdfReport() {
+  window.open("/api/report/full-html?autoprint=1", "_blank");
+}
+if ($("btnExportSrsPdf")) {
+  $("btnExportSrsPdf").addEventListener("click", openPrintablePdfReport);
+}
+if ($("btnPrintFullPdfTop")) {
+  $("btnPrintFullPdfTop").addEventListener("click", openPrintablePdfReport);
+}
+
 $("btnExportSrsJson").addEventListener("click", async () => {
   try {
     const data = await api("/api/nissan/srs/export?fmt=json");

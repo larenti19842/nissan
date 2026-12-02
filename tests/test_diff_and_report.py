@@ -69,3 +69,47 @@ def test_diagnostics_gives_b0010_specific_guidance():
     )
     srs_hist = next(f for f in rep_hist["findings"] if "B0010-13" in f["title"])
     assert "histórica/intermitente" in srs_hist["detail"]
+
+
+def test_full_html_pdf_report_endpoint_works_offline_and_includes_sections(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.main import app, state
+
+    monkeypatch.setattr(state, "db_path", tmp_path / "pdf_report.db")
+    monkeypatch.setattr(state, "mode", "disconnected")
+    monkeypatch.setattr(state, "last_srs_capture", None)
+    monkeypatch.setattr(state, "last_modules_scan", [])
+
+    client = TestClient(app)
+    # Seed profile with potential HTML injection characters to verify escaping
+    client.put(
+        "/api/vehicle/profile",
+        json={
+            "vin_chassis": "94DFCAP15NB208318",
+            "plate": "AF538BO",
+            "odometer_km": 45500,
+            "service_notes": "Test <script>alert(1)</script> airbag",
+        },
+    )
+
+    # Connect simulator briefly to persist modules + SRS deep capture, then disconnect
+    assert client.post("/api/connect", json={"mode": "simulator"}).status_code == 200
+    assert client.post("/api/diagnostics/auto").status_code == 200
+    assert client.post("/api/nissan/srs/deep-inspect").status_code == 200
+    assert client.post("/api/disconnect").status_code == 200
+    monkeypatch.setattr(state, "last_srs_capture", None)
+    monkeypatch.setattr(state, "last_modules_scan", [])
+
+    # Should still render full HTML report offline from SQLite history
+    resp = client.get("/api/report/full-html?autoprint=true")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    html = resp.text
+    assert "94DFCAP15NB208318" in html
+    assert "AF538BO" in html
+    assert "B0010-13" in html
+    assert "[NO VERIFICADO]" in html
+    assert "10 minutos" in html
+    assert "window.print()" in html
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
