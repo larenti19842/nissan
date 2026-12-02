@@ -184,3 +184,29 @@ def test_nrc78_filtered_from_isotp_reassembly():
     # 7F1978 must NOT be in payloads; only 59020980101308 should be
     assert not any("7F1978" in p for p in payloads), f"NRC78 frame leaked into payloads: {payloads}"
     assert any("590209" in p for p in payloads), f"Expected 59 02 payload not found: {payloads}"
+
+
+def test_probe_and_read_module_rejects_unheaded_response():
+    """Regression from real Scan 5: an unheaded '59 02 09' (when ATH0/ATS1 leaked) must NOT produce
+    a false positive reachable=True with dtcs=[]."""
+    from backend.elm327 import ELM327Client
+    from backend.nissan_uds import probe_and_read_module
+
+    class UnheadedClient:
+        @staticmethod
+        def is_error_response(r: str) -> bool:
+            return ELM327Client.is_error_response(r)
+
+        async def set_can_target(self, _tx, _rx, flow_control=True):
+            pass
+
+        async def send_command(self, cmd: str, timeout: float = 2.5) -> str:
+            if cmd == "1003":
+                return "50 03"
+            if cmd.startswith("1902"):
+                return "59 02 09"
+            return "NO DATA"
+
+    mod = {"id": "ABS", "name": "ABS / VDC", "tx": "740", "rx": "760", "alt_tx": None, "alt_rx": None, "notes": "test"}
+    res = asyncio.run(probe_and_read_module(UnheadedClient(), mod))
+    assert res["reachable"] is False

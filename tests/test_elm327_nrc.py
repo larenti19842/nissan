@@ -234,3 +234,50 @@ def test_consecutive_empty_timeouts_fail_fast_disconnects():
         assert client.connected is False
 
     asyncio.run(run())
+
+
+def test_initialize_stays_on_atsp6_when_0100_no_data():
+    """On Nissan Kicks, initialize() must keep ATSP6 locked and never fall back to ATSP0 when 0100 is NO DATA."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(cmd: str):
+            if cmd == "ATZ":
+                reader.push("ELM327 v1.5\r>")
+            elif cmd == "ATDP":
+                reader.push("ISO 15765-4 (CAN 11/500)\r>")
+            elif cmd == "0100":
+                reader.push("NO DATA\r>")
+            else:
+                reader.push("OK\r>")
+
+        client.reader = reader
+        client.writer = FakeStreamWriter(on_write)
+        client.connected = True
+
+        await client.initialize()
+        assert "ATSP6" in client.writer.written
+        assert "ATSP0" not in client.writer.written
+        assert client.protocol_name == "ISO 15765-4 (CAN 11/500)"
+
+    asyncio.run(run())
+
+
+def test_set_can_target_enforces_ath1_and_ats0():
+    """set_can_target() must re-enforce ATS0 and ATH1 before ATSH to avoid unheaded responses like '59 02 09'."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()
+
+        def on_write(_cmd: str):
+            reader.push("OK\r>")
+
+        client.reader = reader
+        client.writer = FakeStreamWriter(on_write)
+        client.connected = True
+
+        await client.set_can_target("752", "772")
+        assert client.writer.written[:5] == ["ATS0", "ATH1", "ATSH752", "ATCRA772", "ATAT0"]
+
+    asyncio.run(run())

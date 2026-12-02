@@ -617,7 +617,7 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
         rpm = live.get("rpm")
         volt = live.get("ecu_voltage") or live.get("adapter_voltage")
         if rpm is None:
-            ign = "Contacto ON (sin telemetría reciente)"
+            ign = "Sin telemetría ECM (verificar Contacto ON / KOEO)"
         elif rpm > 300:
             ign = "Motor en marcha"
         else:

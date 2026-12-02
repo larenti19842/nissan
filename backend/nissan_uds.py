@@ -503,6 +503,9 @@ async def probe_and_read_module(client: ELM327Client, mod: dict) -> dict:
                     continue
 
                 dtcs, avail_mask = parse_uds_19_02_dtcs(raw, expected_rx=rx)
+                if avail_mask is None:
+                    # Unheaded / mismatched CAN frame rejected by strict expected_rx filter; avoid false positive
+                    continue
                 return {
                     "id": mod["id"],
                     "name": mod["name"],

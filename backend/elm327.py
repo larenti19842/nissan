@@ -92,19 +92,14 @@ class ELM327Client:
             log.append({"cmd": cmd, "resp": resp})
             if cmd == "ATZ":
                 self.adapter_version = resp.replace("ATZ", "").strip() or "ELM327"
+                await asyncio.sleep(0.3)
             elif cmd == "ATDP":
                 self.protocol_name = resp
 
-        # Quick bus check; if ATSP6 fails to talk to ECM, fall back to ATSP0 (Auto)
+        # Keep ATSP6 (ISO 15765-4 CAN 11-bit 500 kbps) locked for Nissan Kicks 1.6 Advance MT;
+        # do NOT fall back to ATSP0/AUTO when 0100 returns NO DATA (e.g. ignition OFF/ACC).
         test = await self.send_command("0100", timeout=3.0)
         log.append({"cmd": "0100", "resp": test})
-        if any(err in test for err in ("UNABLE TO CONNECT", "NO DATA", "ERROR")):
-            await self.send_command("ATSP0", timeout=2.0)
-            test2 = await self.send_command("0100", timeout=4.0)
-            dp = await self.send_command("ATDP", timeout=1.5)
-            self.protocol_name = dp
-            log.append({"cmd": "ATSP0 -> 0100", "resp": f"{test2} ({dp})"})
-
         return log
 
     async def _flush_rx(self):
@@ -278,7 +273,9 @@ class ELM327Client:
                     pass
 
     async def set_can_target(self, tx_id: str, rx_id: Optional[str] = None, flow_control: bool = True):
-        """Configure ELM327 TX header, RX filter, ISO-TP flow control, and disable adaptive timing for UDS module queries."""
+        """Configure ELM327 framing (ATS0/ATH1), TX header, RX filter, ISO-TP flow control, and ATAT0 for UDS queries."""
+        await self.send_command("ATS0", timeout=1.0)
+        await self.send_command("ATH1", timeout=1.0)
         await self.send_command(f"ATSH{tx_id}", timeout=1.0)
         if rx_id:
             await self.send_command(f"ATCRA{rx_id}", timeout=1.0)
