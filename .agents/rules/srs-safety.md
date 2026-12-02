@@ -178,9 +178,10 @@ describa procedimientos físicos sobre el sistema SRS **debe incluir**:
 | Dato no verificado en el vehículo real | `[NO VERIFICADO]` |
 | Requiere inspección visual directa | `[VERIFICAR EN EL VEHÍCULO]` |
 
-Ejemplos de datos actualmente `[NO VERIFICADO]`:
-- Par SRS `0x752` / `0x772` — `[VERIFICADO: respuesta positiva 0x54 en captura real 2026-11-28]`.
-- Existencia de conectores intermedios en el mazo del tablero Mercosur 2022.
+Ejemplos verificados vs pendientes en Kicks 1.6 Advance MT 2022 real:
+- `[VERIFICADO: capturas reales 2026-11-28 / 2026-12-01]`: Par SRS `0x752` / `0x772`, central `988205R10A` / SW Bosch `0285015638` (`NID0a`), `10 03`, `19 02 09` (`availability_mask 0x09` con `7F 19 78` previo), `19 04` (`Rec 0x01`, `DID 1000` + `1001`) y `14 FF FF FF` (`7F 14 78` + `0x54`).
+- `[INFERIDO]`: `DID 1000` (u24) en `19 04` coincide con el odómetro al momento de grabarse el DTC.
+- `[NO VERIFICADO]`: DIDs de resistencia en Ohmios de squibs, significado exacto de `DID 1001` en `19 04` y existencia/cantidad de conectores intermedios en el mazo del tablero Mercosur 2022.
 
 ---
 
