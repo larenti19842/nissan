@@ -23,6 +23,7 @@ class ELM327Client:
         self.connected: bool = False
         self.adapter_version: str = ""
         self.protocol_name: str = ""
+        self._consecutive_empty_timeouts: int = 0
         self._lock = asyncio.Lock()
         self._tx_lock = asyncio.Lock()
 
@@ -40,6 +41,7 @@ class ELM327Client:
                 timeout=timeout,
             )
             self.connected = True
+            self._consecutive_empty_timeouts = 0
         except Exception as e:
             self.connected = False
             raise ELM327Error(f"No se pudo conectar a {self.host}:{self.port} ({e})")
@@ -60,6 +62,7 @@ class ELM327Client:
 
     async def disconnect(self):
         self.connected = False
+        self._consecutive_empty_timeouts = 0
         if self.writer:
             try:
                 self.writer.close()
@@ -143,26 +146,34 @@ class ELM327Client:
         lines = [ln for ln in lines if not ln.startswith("SEARCHING")]
         return "\n".join(lines).strip()
 
-    async def _resync_prompt(self):
+    async def _resync_prompt(self) -> bool:
         """
         On timeout, cleanly recover '>' without sending bare CR (which repeats the last UDS command
         if the adapter had just returned to prompt): send a single space to abort any active CAN wait,
         and only send 'AT\\r' if no '>' arrived within 0.4s.
+        Returns True if the adapter returned a '>' prompt, False if resync timed out or failed.
         """
         if not self.writer or not self.reader:
-            return
+            return False
+        resync_ok = False
         try:
             self.writer.write(b" ")
             await self.writer.drain()
             try:
                 await self._read_until_prompt(0.4)
+                resync_ok = True
             except asyncio.TimeoutError:
                 self.writer.write(b"AT\r")
                 await self.writer.drain()
-                await self._read_until_prompt(0.8)
+                try:
+                    await self._read_until_prompt(0.8)
+                    resync_ok = True
+                except asyncio.TimeoutError:
+                    resync_ok = False
         except Exception:
-            pass
+            resync_ok = False
         await self._flush_rx()
+        return resync_ok
 
     @staticmethod
     def _is_nrc78_response(cleaned: str) -> bool:
@@ -218,14 +229,35 @@ class ELM327Client:
                     else:
                         break
 
+                self._consecutive_empty_timeouts = 0
                 return cleaned
             except asyncio.TimeoutError:
                 partial_raw = partial_buf.decode("ascii", errors="ignore")
                 partial_clean = self._clean_response(partial_raw, clean_cmd)
                 combined = "\n".join(x for x in (prev_cleaned, partial_clean) if x)
                 sanitized = re.sub(r"[\r\n\t]+", " | ", combined).strip()
-                await self._resync_prompt()
-                return f"TIMEOUT[partial={sanitized}]" if sanitized else "TIMEOUT[empty]"
+                resync_ok = await self._resync_prompt()
+                if sanitized:
+                    self._consecutive_empty_timeouts = 0
+                    return f"TIMEOUT[partial={sanitized}]"
+                if resync_ok:
+                    self._consecutive_empty_timeouts = 0
+                    return "TIMEOUT[empty]"
+                self._consecutive_empty_timeouts += 1
+                if self._consecutive_empty_timeouts >= 2:
+                    self.connected = False
+                    if self.writer:
+                        try:
+                            self.writer.close()
+                        except Exception:
+                            pass
+                    self.reader = None
+                    self.writer = None
+                    raise ELM327Error(
+                        "Se perdió la conexión Wi-Fi/TCP con el ELM327 (sin respuesta a ping AT). "
+                        "Verifica que Windows siga en el Wi-Fi del adaptador y vuelve a conectar."
+                    )
+                return "TIMEOUT[empty]"
             except ELM327Error:
                 raise
             except Exception as e:

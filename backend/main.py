@@ -275,6 +275,8 @@ async def get_obd_dtcs():
                 "permanent": [] if state.elm.is_error_response(raw_0a) else parse_obd_dtcs(raw_0a, "4A"),
             }
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
 
 
@@ -296,6 +298,8 @@ async def clear_obd_mil():
                 "message": "Check Engine (Modo 04) borrado correctamente." if ok else f"Respuesta inesperada al borrar Modo 04: {raw}",
             }
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
 
 
@@ -319,6 +323,8 @@ async def scan_nissan_modules():
             save_scan_session("modules", {"modules": results}, summary=_summarize_modules_scan(results), db_path=state.db_path)
             return {"modules": results}
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
         finally:
             try:
@@ -363,6 +369,8 @@ async def clear_nissan_module(
                 state.elm, module_id, tx_override=tx, rx_override=rx, confirm_srs_clear=confirm_srs_clear
             )
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
 
 
@@ -378,6 +386,8 @@ async def srs_live_monitor(tx: Optional[str] = None, rx: Optional[str] = None):
         try:
             return await monitor_srs_live_once(state.elm, tx=tx, rx=rx)
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
         finally:
             state.telemetry_paused = False
@@ -412,6 +422,8 @@ async def can_discover():
         try:
             return await discover_can_modules_safe(state.elm)
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
 
 
@@ -664,6 +676,8 @@ async def srs_deep_inspect(tx: Optional[str] = None, rx: Optional[str] = None):
             save_scan_session("srs_deep", res, summary=_summarize_srs_capture(res), db_path=state.db_path)
             return res
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
         finally:
             state.telemetry_paused = False
@@ -747,6 +761,8 @@ async def automated_diagnostics():
             )
             return payload
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
 
 
@@ -798,6 +814,8 @@ async def send_raw(req: RawCommandRequest):
             resp = await state.elm.send_command(norm, timeout=3.5)
             return {"command": norm, "response": resp}
         except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
         finally:
             try:

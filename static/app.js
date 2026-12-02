@@ -36,6 +36,12 @@ async function api(path, options = {}) {
   });
   const data = await res.json();
   if (!res.ok) {
+    if (res.status === 502 && path !== "/api/status") {
+      fetch("/api/status")
+        .then((r) => r.json())
+        .then(updateStatusUI)
+        .catch(() => {});
+    }
     throw new Error(data.detail || "Error en el servidor");
   }
   return data;

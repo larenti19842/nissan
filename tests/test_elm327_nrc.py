@@ -1,6 +1,6 @@
 import asyncio
 import pytest
-from backend.elm327 import ELM327Client
+from backend.elm327 import ELM327Client, ELM327Error
 
 
 class FakeStreamWriter:
@@ -204,5 +204,33 @@ def test_nrc78_followed_by_positive_in_same_buffer_no_extra_wait():
         assert "7720759020980101308" in resp
         # Verify _is_nrc78_response returns False for this combined buffer
         assert not ELM327Client._is_nrc78_response(resp)
+
+    asyncio.run(run())
+
+
+def test_consecutive_empty_timeouts_fail_fast_disconnects():
+    """When neither the command nor the AT resync ping gets any bytes twice in a row,
+    send_command raises ELM327Error (fail-fast dead Wi-Fi/TCP) and marks connected=False."""
+    async def run():
+        client = ELM327Client()
+        reader = FakeStreamReader()  # Never pushes anything
+
+        def on_write(_cmd: str):
+            pass
+
+        client.reader = reader
+        client.writer = FakeStreamWriter(on_write)
+        client.connected = True
+
+        # 1st command times out with no AT resync -> returns TIMEOUT[empty] and increments counter to 1
+        resp1 = await client.send_command("1003", timeout=0.05)
+        assert resp1 == "TIMEOUT[empty]"
+        assert client.connected is True
+
+        # 2nd consecutive dead timeout -> raises ELM327Error and disconnects immediately
+        with pytest.raises(ELM327Error) as exc_info:
+            await client.send_command("10C0", timeout=0.05)
+        assert "Wi-Fi/TCP" in str(exc_info.value)
+        assert client.connected is False
 
     asyncio.run(run())
