@@ -13,6 +13,13 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .ai import (
+    ask_copilot,
+    list_ollama_models,
+    load_ai_config,
+    sanitize_ai_config_for_ui,
+    save_ai_config,
+)
 from .diagnostics import run_automated_diagnostics
 from .diff_tool import capture_to_csv, diff_hex_records
 from .elm327 import ELM327Client, ELM327Error
@@ -66,6 +73,7 @@ class AppState:
         self.telemetry_paused: bool = False
         self.raw_vin_resp: str = ""
         self.db_path: Optional[Path] = None
+        self.ai_config_path: Optional[Path] = None
         self.last_modules_scan: list[dict] = []
 
 
@@ -433,6 +441,141 @@ class TelemetryPauseRequest(BaseModel):
 
 class ReportRequest(BaseModel):
     wiggle_summary: Optional[dict] = None
+
+
+class AiConfigUpdate(BaseModel):
+    provider: Optional[str] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    clear_api_key: bool = False
+
+
+class AiAnalyzeRequest(BaseModel):
+    question: str
+    include_last_srs: bool = True
+    include_last_modules: bool = True
+    include_telemetry: bool = True
+    image_data_url: Optional[str] = None
+
+
+def _classify_module_topology_status(mod_res: Optional[dict]) -> tuple[str, int, int]:
+    """Return (status: ok|historic|active|offline, dtc_count, active_count)."""
+    if not mod_res or not mod_res.get("reachable"):
+        return "offline", 0, 0
+    dtcs = mod_res.get("dtcs") or []
+    if not dtcs:
+        return "ok", 0, 0
+    active_count = sum(1 for d in dtcs if d.get("test_failed", True))
+    if active_count > 0:
+        return "active", len(dtcs), active_count
+    return "historic", len(dtcs), 0
+
+
+@app.get("/api/nissan/topology")
+async def get_can_topology():
+    """Return CAN bus topology state for the 8 Nissan Kicks 1.6 Advance MT modules."""
+    modules_data = list(state.last_modules_scan or [])
+    snapshot_meta = None
+    if not modules_data:
+        snap = get_latest_modules_snapshot(state.db_path)
+        if snap and isinstance(snap.get("payload"), dict):
+            modules_data = snap["payload"].get("modules") or []
+            snapshot_meta = {"id": snap["id"], "created_at": snap["created_at"], "kind": snap["kind"]}
+
+    by_id = {m.get("id"): m for m in modules_data if m.get("id")}
+    nodes = []
+    for mod in NISSAN_MODULES:
+        mid = mod["id"]
+        res = by_id.get(mid)
+        status, dtc_count, active_count = _classify_module_topology_status(res)
+        subtitle = "Bosch 988205R10A / 0285015638" if mid == "SRS" else mod["notes"]
+        nodes.append({
+            "id": mid,
+            "name": mod["name"],
+            "tx": (res or {}).get("tx") or mod["tx"],
+            "rx": (res or {}).get("rx") or mod["rx"],
+            "status": status,
+            "reachable": bool(res and res.get("reachable")),
+            "dtc_count": dtc_count,
+            "active_dtc_count": active_count,
+            "dtcs": (res or {}).get("dtcs") or [],
+            "warning": (res or {}).get("warning") or "",
+            "notes": subtitle,
+        })
+
+    return {
+        "vehicle": "Nissan Kicks 1.6 Advance MT 2022 (P15 · Brasil · HR16DE)",
+        "bus": "CAN 11-bit 500 kbps (ISO 15765-4 / ISO 14229-1)",
+        "source": "live_memory" if state.last_modules_scan else ("sqlite_history" if snapshot_meta else "none"),
+        "snapshot": snapshot_meta,
+        "nodes": nodes,
+    }
+
+
+@app.get("/api/ai/config")
+async def api_get_ai_config():
+    cfg = load_ai_config(state.ai_config_path)
+    return sanitize_ai_config_for_ui(cfg)
+
+
+@app.put("/api/ai/config")
+async def api_update_ai_config(req: AiConfigUpdate):
+    try:
+        updated = save_ai_config(req.model_dump(exclude_unset=True), config_path=state.ai_config_path)
+        return sanitize_ai_config_for_ui(updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ai/ollama/models")
+async def api_list_ollama_models(base_url: Optional[str] = None):
+    cfg = load_ai_config(state.ai_config_path)
+    target_url = base_url or cfg.get("base_url") or "http://localhost:11434"
+    try:
+        models = await list_ollama_models(base_url=target_url)
+        return {"models": models}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post("/api/ai/analyze")
+async def api_ai_analyze(req: AiAnalyzeRequest):
+    """Strictly Read-Only AI Copilot analysis using only captured data/profile (never touches ELM327)."""
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="La consulta no puede estar vacía.")
+
+    prof = get_vehicle_profile(state.db_path)
+    context: dict = {"vehicle_profile": prof}
+
+    if req.include_last_srs:
+        srs_cap = state.last_srs_capture
+        if not srs_cap:
+            hist = list_scan_sessions(limit=1, kind="srs_deep", db_path=state.db_path)
+            if hist:
+                item = get_scan_session(hist[0]["id"], db_path=state.db_path)
+                srs_cap = item.get("payload") if item else None
+        if srs_cap:
+            context["last_srs_capture"] = srs_cap
+
+    if req.include_last_modules:
+        mods = state.last_modules_scan
+        if not mods:
+            snap = get_latest_modules_snapshot(state.db_path)
+            if snap and isinstance(snap.get("payload"), dict):
+                mods = snap["payload"].get("modules") or []
+        if mods:
+            context["last_modules_scan"] = mods
+
+    if req.include_telemetry and state.last_live:
+        context["last_telemetry"] = state.last_live
+
+    return await ask_copilot(
+        question=req.question,
+        context=context,
+        image_data_url=req.image_data_url,
+        config_path=state.ai_config_path,
+    )
 
 
 @app.post("/api/telemetry/pause")

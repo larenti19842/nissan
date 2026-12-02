@@ -88,6 +88,7 @@
       <button class="tab" data-tab="modules">Módulos y Airbag (UDS)</button>
       <button class="tab" data-tab="service">Reseteos y Reparación</button>
       <button class="tab" data-tab="console">Consola AT / UDS</button>
+      <button class="tab" data-tab="copilot">Copiloto IA</button>
       <button class="tab" data-tab="manuals">Manuales</button>
     </nav>
 
@@ -289,6 +290,92 @@
           <div id="obdDtcContent"></div>
         </div>
 
+        <!-- TOPOLOGÍA CAN SVG INTERACTIVA -->
+        <div class="card">
+          <div class="action-banner" style="margin-bottom:10px;">
+            <div>
+              <h3>Mapa de Topología CAN — Nissan Kicks 1.6 Advance MT 2022 (11-bit 500 kbps)</h3>
+              <p class="subtitle">Coloreado según el último Autoscan: <span class="topo-dot ok"></span>Verde (0 DTCs) · <span class="topo-dot historic"></span>Amarillo (histórico <code>TestFailed=0</code>) · <span class="topo-dot active"></span>Rojo (activo <code>TestFailed=1</code>) · <span class="topo-dot offline"></span>Gris (sin respuesta). Haz clic en cualquier módulo.</p>
+            </div>
+            <button id="btnRefreshTopology" class="btn btn-ghost btn-sm" type="button">Actualizar Mapa</button>
+          </div>
+          <div class="topology-wrap">
+            <svg id="canTopologySvg" viewBox="0 0 920 270" class="topology-svg" role="img" aria-label="Topología Bus CAN Nissan Kicks Advance MT">
+              <!-- Bus backbone & OBD connector -->
+              <rect x="16" y="108" width="116" height="54" rx="8" class="topo-obd-box" />
+              <text x="74" y="131" text-anchor="middle" class="topo-obd-title">OBD-II</text>
+              <text x="74" y="148" text-anchor="middle" class="topo-obd-sub">CAN 500k (6/14)</text>
+              <line x1="132" y1="135" x2="880" y2="135" class="topo-bus-line" />
+              <text x="505" y="128" text-anchor="middle" class="topo-bus-label">BUS CAN HIGH-SPEED ISO 15765-4 / UDS ISO 14229-1</text>
+
+              <!-- Upper branch drops -->
+              <line x1="230" y1="135" x2="230" y2="92" class="topo-drop-line" />
+              <line x1="420" y1="135" x2="420" y2="92" class="topo-drop-line" />
+              <line x1="610" y1="135" x2="610" y2="92" class="topo-drop-line" />
+              <line x1="800" y1="135" x2="800" y2="92" class="topo-drop-line" />
+
+              <!-- Lower branch drops -->
+              <line x1="230" y1="135" x2="230" y2="178" class="topo-drop-line" />
+              <line x1="420" y1="135" x2="420" y2="178" class="topo-drop-line" />
+              <line x1="610" y1="135" x2="610" y2="178" class="topo-drop-line" />
+              <line x1="800" y1="135" x2="800" y2="178" class="topo-drop-line" />
+
+              <!-- Top Row Nodes -->
+              <g class="topo-node status-offline" data-mod-id="ECM" transform="translate(150,18)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">ECM · 7E0/7E8</text>
+                <text x="12" y="42" class="topo-sub">Motor HR16DE 1.6</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="ABS" transform="translate(340,18)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">ABS/VDC · 740/760</text>
+                <text x="12" y="42" class="topo-sub">Frenos y Estabilidad</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="EPS" transform="translate(530,18)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">EPS · 742/762</text>
+                <text x="12" y="42" class="topo-sub">Dirección Eléctrica</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="METER" transform="translate(720,18)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">METER · 743/763</text>
+                <text x="12" y="42" class="topo-sub">Tablero / IPC</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+
+              <!-- Bottom Row Nodes -->
+              <g class="topo-node status-offline" data-mod-id="SRS" transform="translate(150,178)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">SRS · 752/772</text>
+                <text x="12" y="42" class="topo-sub">Bosch 988205R10A</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="HVAC" transform="translate(340,178)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">HVAC · 744/764</text>
+                <text x="12" y="42" class="topo-sub">Climatizador / A.A.</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="BCM" transform="translate(530,178)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">BCM · 745/765</text>
+                <text x="12" y="42" class="topo-sub">Carrocería / NATS</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+              <g class="topo-node status-offline" data-mod-id="IPDM" transform="translate(720,178)">
+                <rect width="160" height="74" rx="9" />
+                <text x="12" y="24" class="topo-id">IPDM · 74D/76D</text>
+                <text x="12" y="42" class="topo-sub">Relés / Energía</text>
+                <text x="12" y="60" class="topo-state">Sin escanear</text>
+              </g>
+            </svg>
+          </div>
+          <div id="topologyDetail" class="topology-detail hidden"></div>
+        </div>
+
         <div id="modulesGrid" class="modules-grid"></div>
       </section>
 
@@ -375,7 +462,78 @@
         </div>
       </section>
 
-      <!-- TAB 6: MANUALES OFFLINE -->
+      <!-- TAB 6: COPILOTO IA READ-ONLY -->
+      <section id="tab-copilot" class="tab-panel">
+        <div class="alert-info" style="margin-bottom:12px;">
+          <strong>MODO SOLO LECTURA (READ-ONLY):</strong> El Copiloto IA <b>nunca</b> tiene acceso al adaptador <code>ELM327Client</code> ni al bus CAN y no puede enviar comandos ni borrar fallas. Solo interpreta capturas JSON, telemetría y fotos locales.
+        </div>
+
+        <div class="card">
+          <div class="action-banner" style="margin-bottom:10px;">
+            <div>
+              <h3>Configuración del Proveedor IA</h3>
+              <p class="subtitle">Compatible con Gemini API (capa gratuita por defecto), Ollama Local (100 % offline cuando estás en el Wi-Fi del ELM327) u OpenAI/compatible. Claves guardadas solo en local (<code>data/ai_config.json</code>).</p>
+            </div>
+            <span id="aiKeyStatusBadge" class="badge offline">Sin clave</span>
+          </div>
+          <form id="aiConfigForm" class="ai-config-grid">
+            <div>
+              <label for="aiProvider">Proveedor</label>
+              <select id="aiProvider">
+                <option value="gemini">Gemini API (Google AI Studio — Capa Gratuita)</option>
+                <option value="ollama">Ollama Local (100 % Offline)</option>
+                <option value="openai_compatible">OpenAI / Compatible (ChatGPT, LM Studio, llama.cpp)</option>
+              </select>
+            </div>
+            <div>
+              <label for="aiBaseUrl">Base URL (OpenAI-compatible)</label>
+              <input id="aiBaseUrl" type="text" placeholder="https://generativelanguage.googleapis.com/v1beta/openai/" />
+            </div>
+            <div>
+              <label for="aiModel">Modelo</label>
+              <input id="aiModel" type="text" placeholder="gemini-2.5-flash" />
+            </div>
+            <div>
+              <label for="aiApiKey">API Key <span id="aiKeyMaskedHint" class="subtitle"></span></label>
+              <input id="aiApiKey" type="password" placeholder="Pega tu API Key (dejar vacío para conservar la guardada)" autocomplete="off" />
+            </div>
+            <div class="ai-config-actions">
+              <button type="submit" id="btnSaveAiConfig" class="btn btn-primary">Guardar Config IA</button>
+              <button type="button" id="btnListOllama" class="btn btn-secondary">Listar Modelos Ollama</button>
+              <select id="ollamaModelsSelect" class="hidden" title="Modelos locales detectados"></select>
+              <span id="aiConfigMsg" class="subtitle"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Consulta al Copiloto IA — Nissan Kicks 1.6 Advance MT 2022</h3>
+          <div class="ai-context-checks">
+            <label><input type="checkbox" id="chkAiCtxSrs" checked /> Adjuntar última Inspección SRS</label>
+            <label><input type="checkbox" id="chkAiCtxModules" checked /> Adjuntar último Autoscan de Módulos</label>
+            <label><input type="checkbox" id="chkAiCtxTelemetry" checked /> Adjuntar última Telemetría</label>
+          </div>
+          <div class="quick-cmds" style="margin-bottom:10px;">
+            <button type="button" class="btn btn-ghost btn-ai-quick" data-q="Analizá el estado actual de la falla SRS B0010-13 con la evidencia disponible, nivel de riesgo e hipótesis ordenadas.">Analizar B0010-13 actual</button>
+            <button type="button" class="btn btn-ghost btn-ai-quick" data-q="Evaluá los riesgos pirotécnicos y enumerá los pasos físicos seguros paso a paso para revisar el circuito del airbag frontal acompañante en este Kicks.">Pasos físicos seguros SRS</button>
+            <button type="button" class="btn btn-ghost btn-ai-quick" data-q="Hacé un resumen ejecutivo del último Autoscan multi-módulo y telemetría de este Nissan Kicks 1.6 Advance MT.">Resumen del último Autoscan</button>
+          </div>
+          <div class="ai-image-row">
+            <label for="aiImageInput" class="subtitle">Foto opcional (conector amarillo, testigo tablero, arnés):</label>
+            <input id="aiImageInput" type="file" accept="image/*" />
+            <button type="button" id="btnClearAiImage" class="btn btn-ghost btn-sm hidden">Quitar imagen</button>
+            <img id="aiImagePreview" class="ai-img-preview hidden" alt="Vista previa adjunta" />
+          </div>
+          <textarea id="aiQuestion" rows="3" class="ai-textarea" placeholder="Escribe tu consulta técnica sobre los datos capturados..."></textarea>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:10px;">
+            <button type="button" id="btnAskCopilot" class="btn btn-primary">Consultar Copiloto IA</button>
+            <span id="aiAskStatus" class="subtitle"></span>
+          </div>
+          <div id="aiResponseBox" class="ai-response hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 7: MANUALES OFFLINE -->
       <section id="tab-manuals" class="tab-panel">
         <div class="card manuals-toolbar">
           <div class="action-banner">

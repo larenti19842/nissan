@@ -601,6 +601,120 @@ code {
   font-size: 11.5px;
 }
 
+/* --- CAN Bus Topology SVG --- */
+.topology-wrap {
+  overflow-x: auto;
+  background: #090d14;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+}
+.topology-svg {
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  display: block;
+}
+.topo-obd-box { fill: #1b2434; stroke: var(--blue); stroke-width: 1.5; }
+.topo-obd-title { fill: var(--text); font-size: 13px; font-weight: 700; }
+.topo-obd-sub { fill: var(--muted); font-size: 10.5px; }
+.topo-bus-line { stroke: var(--blue); stroke-width: 3; }
+.topo-bus-label { fill: var(--blue); font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; }
+.topo-drop-line { stroke: #3b4b68; stroke-width: 2; }
+.topo-node { cursor: pointer; }
+.topo-node rect { fill: #151d2b; stroke: #475569; stroke-width: 1.8; transition: 0.15s ease; }
+.topo-node:hover rect, .topo-node.selected rect { stroke-width: 2.6; filter: brightness(1.12); }
+.topo-node.status-ok rect { fill: rgba(34, 197, 94, 0.14); stroke: var(--green); }
+.topo-node.status-historic rect { fill: rgba(245, 158, 11, 0.15); stroke: var(--warn); }
+.topo-node.status-active rect { fill: rgba(239, 68, 68, 0.18); stroke: var(--danger); }
+.topo-node.status-offline rect { fill: #141b27; stroke: #475569; }
+.topo-id { fill: var(--text); font-size: 12px; font-weight: 700; }
+.topo-sub { fill: var(--muted); font-size: 10.5px; }
+.topo-state { fill: var(--text); font-size: 11px; font-weight: 600; }
+.topo-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 6px; vertical-align: middle; }
+.topo-dot.ok { background: var(--green); }
+.topo-dot.historic { background: var(--warn); }
+.topo-dot.active { background: var(--danger); }
+.topo-dot.offline { background: #64748b; }
+.topology-detail {
+  margin-top: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 13px;
+}
+
+/* --- AI Copilot --- */
+.ai-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ai-config-grid label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.ai-config-grid input, .ai-config-grid select {
+  width: 100%;
+}
+.ai-config-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ai-config-actions select { width: auto; min-width: 200px; }
+.ai-context-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.ai-context-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.ai-image-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ai-img-preview {
+  max-height: 54px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.ai-textarea {
+  width: 100%;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 13.5px;
+  resize: vertical;
+}
+.ai-response {
+  margin-top: 14px;
+  background: #090d14;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 14px;
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.ai-response.error {
+  border-color: var(--danger);
+  color: #fecaca;
+}
+
 @media print {
   body { background: #fff !important; color: #111 !important; }
   .topbar, .tabs, .manuals-toolbar, .manual-index, .btn-manual-jump, #btnResetManualSafety, .btn-copy-code { display: none !important; }

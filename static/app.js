@@ -246,6 +246,7 @@ $("btnRunAuto").addEventListener("click", async () => {
       .join("");
 
     renderModules(res.modules);
+    refreshCanTopology();
   } catch (err) {
     alert(err.message);
   } finally {
@@ -347,6 +348,7 @@ $("btnScanModules").addEventListener("click", async () => {
   try {
     const data = await api("/api/nissan/modules");
     renderModules(data.modules);
+    refreshCanTopology();
   } catch (err) {
     alert(err.message);
   } finally {
@@ -934,7 +936,257 @@ if ($("vehicleProfileForm")) {
   });
 }
 
+// --- CAN Bus Topology SVG ---
+let lastTopologyData = null;
+
+function renderTopologyNodeDetail(node) {
+  const detail = $("topologyDetail");
+  if (!detail || !node) return;
+  detail.classList.remove("hidden");
+  const statusLabel =
+    node.status === "ok"
+      ? "OK (0 DTCs)"
+      : node.status === "active"
+        ? `Falla ACTIVA (${node.active_dtc_count} / ${node.dtc_count} DTC)`
+        : node.status === "historic"
+          ? `Falla HISTÓRICA (${node.dtc_count} DTC)`
+          : "Sin respuesta / No escaneado";
+  const dtcList = (node.dtcs || [])
+    .map((d) => `<div class="dtc-item"><strong>${escapeHtml(d.code)}</strong> — ${escapeHtml(d.description)} <div style="font-size:11px;color:var(--muted);">${escapeHtml(d.status_text || "")}</div></div>`)
+    .join("");
+  detail.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+      <strong>${escapeHtml(node.name)} (TX <code>${escapeHtml(node.tx)}</code> · RX <code>${escapeHtml(node.rx)}</code>)</strong>
+      <span class="badge ${node.status === "ok" ? "ok" : node.status === "offline" ? "offline" : "fault"}">${escapeHtml(statusLabel)}</span>
+    </div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">${escapeHtml(node.notes || "")}</div>
+    ${node.warning ? `<div style="font-size:12px;color:var(--warn);margin-bottom:6px;">${escapeHtml(node.warning)}</div>` : ""}
+    ${dtcList || `<div style="font-size:12px;color:var(--muted);">Sin DTCs registrados para este módulo en el último barrido.</div>`}
+  `;
+}
+
+async function refreshCanTopology() {
+  if (!$("canTopologySvg")) return;
+  try {
+    const topo = await api("/api/nissan/topology");
+    lastTopologyData = topo;
+    const byId = {};
+    (topo.nodes || []).forEach((n) => {
+      byId[n.id] = n;
+    });
+    document.querySelectorAll("#canTopologySvg .topo-node").forEach((g) => {
+      const id = g.dataset.modId;
+      const node = byId[id];
+      g.classList.remove("status-ok", "status-historic", "status-active", "status-offline");
+      if (!node) {
+        g.classList.add("status-offline");
+        return;
+      }
+      g.classList.add(`status-${node.status}`);
+      const st = g.querySelector(".topo-state");
+      if (st) {
+        if (node.status === "ok") st.textContent = "OK · 0 DTCs";
+        else if (node.status === "active") st.textContent = `ACTIVA (${node.dtc_count} DTC)`;
+        else if (node.status === "historic") st.textContent = `HISTÓRICA (${node.dtc_count} DTC)`;
+        else st.textContent = "Sin respuesta";
+      }
+    });
+  } catch (_) {}
+}
+
+document.querySelectorAll("#canTopologySvg .topo-node").forEach((g) => {
+  g.addEventListener("click", () => {
+    document.querySelectorAll("#canTopologySvg .topo-node").forEach((n) => n.classList.remove("selected"));
+    g.classList.add("selected");
+    const id = g.dataset.modId;
+    const node = lastTopologyData && (lastTopologyData.nodes || []).find((n) => n.id === id);
+    if (node) renderTopologyNodeDetail(node);
+  });
+});
+
+if ($("btnRefreshTopology")) {
+  $("btnRefreshTopology").addEventListener("click", () => refreshCanTopology());
+}
+
+// --- Read-Only Multi-Provider AI Copilot ---
+let aiProfilesMeta = {};
+let aiImageDataUrl = null;
+
+function applyAiConfigToUI(cfg) {
+  if (!cfg) return;
+  aiProfilesMeta = cfg.profiles || aiProfilesMeta;
+  if ($("aiProvider")) $("aiProvider").value = cfg.provider || "gemini";
+  if ($("aiBaseUrl")) $("aiBaseUrl").value = cfg.base_url || "";
+  if ($("aiModel")) $("aiModel").value = cfg.model || "";
+  if ($("aiApiKey")) $("aiApiKey").value = "";
+  if ($("aiKeyMaskedHint")) {
+    $("aiKeyMaskedHint").textContent = cfg.api_key_masked ? `(guardada: ${cfg.api_key_masked})` : "";
+  }
+  const badge = $("aiKeyStatusBadge");
+  if (badge) {
+    badge.classList.remove("ok", "offline");
+    if (cfg.has_api_key) {
+      badge.classList.add("ok");
+      badge.textContent = cfg.provider === "ollama" ? "Ollama Offline Listo" : "Clave Configurada";
+    } else {
+      badge.classList.add("offline");
+      badge.textContent = "Falta API Key";
+    }
+  }
+}
+
+async function loadAiConfig() {
+  if (!$("aiProvider")) return;
+  try {
+    const cfg = await api("/api/ai/config");
+    applyAiConfigToUI(cfg);
+  } catch (_) {}
+}
+
+if ($("aiProvider")) {
+  $("aiProvider").addEventListener("change", () => {
+    const prov = $("aiProvider").value;
+    const p = aiProfilesMeta[prov];
+    if (p) {
+      $("aiBaseUrl").value = p.base_url || "";
+      $("aiModel").value = p.default_model || "";
+    }
+  });
+}
+
+if ($("aiConfigForm")) {
+  $("aiConfigForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      provider: $("aiProvider").value,
+      base_url: $("aiBaseUrl").value.trim(),
+      model: $("aiModel").value.trim(),
+    };
+    const keyVal = $("aiApiKey").value.trim();
+    if (keyVal) payload.api_key = keyVal;
+    try {
+      const saved = await api("/api/ai/config", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      applyAiConfigToUI(saved);
+      $("aiConfigMsg").textContent = "Configuración guardada localmente";
+      setTimeout(() => {
+        if ($("aiConfigMsg")) $("aiConfigMsg").textContent = "";
+      }, 2500);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+if ($("btnListOllama")) {
+  $("btnListOllama").addEventListener("click", async () => {
+    $("btnListOllama").disabled = true;
+    $("aiConfigMsg").textContent = "Consultando Ollama...";
+    try {
+      const base = encodeURIComponent($("aiBaseUrl").value.trim() || "http://localhost:11434");
+      const res = await api(`/api/ai/ollama/models?base_url=${base}`);
+      const sel = $("ollamaModelsSelect");
+      const models = res.models || [];
+      if (!models.length) {
+        sel.classList.add("hidden");
+        $("aiConfigMsg").textContent = "Ollama respondió sin modelos instalados.";
+        return;
+      }
+      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+      sel.classList.remove("hidden");
+      $("aiModel").value = models[0];
+      $("aiConfigMsg").textContent = `${models.length} modelo(s) Ollama detectado(s).`;
+    } catch (err) {
+      $("aiConfigMsg").textContent = err.message;
+    } finally {
+      $("btnListOllama").disabled = false;
+    }
+  });
+}
+
+if ($("ollamaModelsSelect")) {
+  $("ollamaModelsSelect").addEventListener("change", () => {
+    if ($("ollamaModelsSelect").value) {
+      $("aiModel").value = $("ollamaModelsSelect").value;
+    }
+  });
+}
+
+if ($("aiImageInput")) {
+  $("aiImageInput").addEventListener("change", () => {
+    const file = $("aiImageInput").files && $("aiImageInput").files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      aiImageDataUrl = String(reader.result || "");
+      $("aiImagePreview").src = aiImageDataUrl;
+      $("aiImagePreview").classList.remove("hidden");
+      $("btnClearAiImage").classList.remove("hidden");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+if ($("btnClearAiImage")) {
+  $("btnClearAiImage").addEventListener("click", () => {
+    aiImageDataUrl = null;
+    if ($("aiImageInput")) $("aiImageInput").value = "";
+    $("aiImagePreview").src = "";
+    $("aiImagePreview").classList.add("hidden");
+    $("btnClearAiImage").classList.add("hidden");
+  });
+}
+
+document.querySelectorAll(".btn-ai-quick").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if ($("aiQuestion")) $("aiQuestion").value = btn.dataset.q || "";
+  });
+});
+
+if ($("btnAskCopilot")) {
+  $("btnAskCopilot").addEventListener("click", async () => {
+    const q = ($("aiQuestion").value || "").trim();
+    if (!q) {
+      alert("Escribe una consulta para el Copiloto IA.");
+      return;
+    }
+    const box = $("aiResponseBox");
+    $("btnAskCopilot").disabled = true;
+    $("aiAskStatus").textContent = "Consultando Copiloto IA (Read-Only)...";
+    box.classList.remove("hidden", "error");
+    try {
+      const res = await api("/api/ai/analyze", {
+        method: "POST",
+        body: JSON.stringify({
+          question: q,
+          include_last_srs: $("chkAiCtxSrs") ? $("chkAiCtxSrs").checked : true,
+          include_last_modules: $("chkAiCtxModules") ? $("chkAiCtxModules").checked : true,
+          include_telemetry: $("chkAiCtxTelemetry") ? $("chkAiCtxTelemetry").checked : true,
+          image_data_url: aiImageDataUrl,
+        }),
+      });
+      if (!res.ok) {
+        box.classList.add("error");
+        box.innerHTML = escapeHtml(res.error || "No se pudo obtener respuesta del Copiloto IA.");
+      } else {
+        const header = `<div style="font-size:11.5px;color:var(--blue);margin-bottom:8px;">Proveedor: <b>${escapeHtml(res.provider)}</b> · Modelo: <code>${escapeHtml(res.model)}</code> · SOLO LECTURA</div>`;
+        box.innerHTML = header + escapeHtml(res.answer || "");
+      }
+    } catch (err) {
+      box.classList.add("error");
+      box.innerHTML = escapeHtml(err.message);
+    } finally {
+      $("btnAskCopilot").disabled = false;
+      $("aiAskStatus").textContent = "";
+    }
+  });
+}
+
 // Init on load
+loadAiConfig();
+refreshCanTopology();
 api("/api/vehicle/profile")
   .then((p) => renderVehicleProfile(p))
   .catch(() => {});
