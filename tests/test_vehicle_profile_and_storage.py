@@ -109,4 +109,13 @@ def test_api_vehicle_profile_history_and_report_integration(tmp_path, monkeypatc
     assert detail.status_code == 200
     assert "payload" in detail.json()
 
+    # Label & delete scan history items
+    patched = client.patch(f"/api/history/scans/{first_id}", json={"summary": "Antes de revisar ficha guantera"})
+    assert patched.status_code == 200
+    assert patched.json()["summary"] == "Antes de revisar ficha guantera"
+
+    deleted = client.delete(f"/api/history/scans/{first_id}")
+    assert deleted.status_code == 200 and deleted.json()["deleted"] is True
+    assert client.get(f"/api/history/scans/{first_id}").status_code == 404
+
     client.post("/api/disconnect")

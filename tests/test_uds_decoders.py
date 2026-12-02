@@ -264,3 +264,24 @@ def test_clear_module_dtcs_uds_retries_with_tester_present_on_no_data():
     assert res["success"] is True
     assert client.clear_calls == 2
     assert "3E00" in client.cmds
+
+
+def test_parse_obd_readiness_0101_ready_and_incomplete():
+    from backend.obd_protocol import parse_obd_readiness_0101
+
+    ready = parse_obd_readiness_0101("7E80641010007E500")
+    assert ready["ok"] is True
+    assert ready["mil_on"] is False
+    assert ready["dtc_count"] == 0
+    assert ready["incomplete_count"] == 0
+    assert ready["vtv_ready"] is True
+    assert len(ready["monitors"]) == 8
+
+    inc = parse_obd_readiness_0101("7E80641018107E504")
+    assert inc["ok"] is True
+    assert inc["mil_on"] is True
+    assert inc["dtc_count"] == 1
+    assert inc["incomplete_count"] == 1
+    assert inc["vtv_ready"] is False
+    evap = next(m for m in inc["monitors"] if "EVAP" in m["name"])
+    assert evap["ready"] is False

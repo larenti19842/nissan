@@ -151,8 +151,13 @@
         </div>
 
         <div class="card">
-          <div class="card-header">
-            <h3>Gráfico en Tiempo Real — RPM y Ajuste de Combustible (STFT)</h3>
+          <div class="card-header action-banner">
+            <h3 style="margin-bottom:0;">Gráfico en Tiempo Real — RPM y Ajuste de Combustible (STFT)</h3>
+            <div class="btn-group" style="align-items:center;">
+              <button id="btnStartTelLog" class="btn btn-secondary btn-sm" type="button">Grabar CSV</button>
+              <button id="btnStopTelLog" class="btn btn-danger btn-sm hidden" type="button">Detener y Descargar CSV</button>
+              <span id="telLogStatus" class="subtitle"></span>
+            </div>
           </div>
           <canvas id="liveChart" width="900" height="200"></canvas>
         </div>
@@ -181,6 +186,17 @@
           </div>
 
           <div id="findingsList" class="findings-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="action-banner" style="margin-bottom:10px;">
+            <div>
+              <h3>Chequeo Pre-VTV / RTO — Monitores de Emisiones (OBD-II <code>01 01</code>)</h3>
+              <p class="subtitle">Verifica 100 % solo lectura si el motor HR16DE completó sus monitores internos de emisiones y el estado de la luz Check Engine (MIL).</p>
+            </div>
+            <button id="btnCheckReadiness" class="btn btn-secondary" type="button">Consultar Monitores 01 01</button>
+          </div>
+          <div id="readinessOutput" class="hidden"></div>
         </div>
       </section>
 

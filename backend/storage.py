@@ -245,3 +245,38 @@ def get_latest_modules_snapshot(db_path: Optional[Path] = None) -> Optional[dict
         "summary": row["summary"],
         "payload": payload,
     }
+
+
+def update_scan_session_summary(
+    scan_id: int, summary: str, db_path: Optional[Path] = None
+) -> Optional[dict[str, Any]]:
+    """Update the human label/summary of a saved scan session."""
+    init_db(db_path)
+    clean_summary = str(summary or "").strip()
+    with closing(_connect(db_path)) as conn, conn:
+        cur = conn.execute(
+            "UPDATE scan_sessions SET summary = ? WHERE id = ?",
+            (clean_summary, scan_id),
+        )
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute(
+            "SELECT id, created_at, kind, summary FROM scan_sessions WHERE id = ?",
+            (scan_id,),
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "created_at": row["created_at"],
+        "kind": row["kind"],
+        "summary": row["summary"],
+    }
+
+
+def delete_scan_session(scan_id: int, db_path: Optional[Path] = None) -> bool:
+    """Delete a saved scan session by id; returns True if deleted."""
+    init_db(db_path)
+    with closing(_connect(db_path)) as conn, conn:
+        cur = conn.execute("DELETE FROM scan_sessions WHERE id = ?", (scan_id,))
+        return cur.rowcount > 0

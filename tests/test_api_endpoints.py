@@ -29,6 +29,11 @@ def test_full_api_flow_with_simulator_and_nrc_scenarios():
     diff_resp = client.post("/api/nissan/srs/diff", json={"hex_a": "5906801013890107", "hex_b": "5906801013880108"}).json()
     assert diff_resp["changed_count"] == 2
 
+    # Pre-VTV / RTO OBD-II Mode 01 01 readiness
+    rd = client.get("/api/obd/readiness")
+    assert rd.status_code == 200
+    assert rd.json()["ok"] is True and rd.json()["vtv_ready"] is True
+
     # Injectable NRC scenarios: 7F 14 22, 7F 14 33, 7F 14 78 -> 54
     client.post("/api/nissan/srs/sim-scenario?scenario=nrc_22")
     r22 = client.post("/api/nissan/modules/SRS/clear?confirm_srs_clear=true").json()

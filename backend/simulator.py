@@ -170,6 +170,14 @@ class NissanKicksSimulator:
             "permanent": [],
         }
 
+    def get_obd_readiness(self) -> dict:
+        from .obd_protocol import parse_obd_readiness_0101
+
+        has_stored = any("Confirmado" in d["status_text"] or "Activo" in d["status_text"] for d in self.sim_dtcs["ECM"])
+        if has_stored:
+            return parse_obd_readiness_0101("7E80641018107E504")
+        return parse_obd_readiness_0101("7E80641010007E500")
+
     def scan_all_modules(self) -> list[dict]:
         from .nissan_uds import NISSAN_MODULES
 

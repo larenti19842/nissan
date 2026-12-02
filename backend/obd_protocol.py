@@ -380,3 +380,61 @@ def parse_vin_response(raw: str) -> str:
             if len(vin) >= 10:
                 return vin
     return ""
+
+
+def parse_obd_readiness_0101(raw: str) -> dict:
+    """
+    Decode SAE J1979 Mode 01 PID 01 (41 01 A B C D) for spark-ignition gasoline engines (HR16DE):
+    - A bit 7: MIL status, A bits 6..0: confirmed emission DTC count
+    - B bits 0..2 supported continuous monitors; bits 4..6 incomplete flags (0 = ready)
+    - C supported non-continuous monitors; D incomplete flags (0 = ready)
+    """
+    payloads = strip_can_header_and_reassemble(raw)
+    for p in payloads:
+        idx = p.find("4101")
+        if idx == -1 or len(p) < idx + 12:
+            continue
+        a = int(p[idx + 4 : idx + 6], 16)
+        b = int(p[idx + 6 : idx + 8], 16)
+        c = int(p[idx + 8 : idx + 10], 16)
+        d = int(p[idx + 10 : idx + 12], 16)
+
+        mil_on = bool(a & 0x80)
+        dtc_count = a & 0x7F
+
+        monitors = []
+        continuous_defs = [
+            (0x01, 0x10, "Misfire (Fallo de encendido)"),
+            (0x02, 0x20, "Sistema de Combustible"),
+            (0x04, 0x40, "Componentes Integrales"),
+        ]
+        for sup_bit, inc_bit, label in continuous_defs:
+            if b & sup_bit:
+                monitors.append({"name": label, "ready": not bool(b & inc_bit)})
+
+        non_continuous_defs = [
+            (0x01, "Catalizador"),
+            (0x02, "Catalizador Calefaccionado"),
+            (0x04, "Sistema EVAP"),
+            (0x08, "Aire Secundario"),
+            (0x10, "Refrigerante A/A"),
+            (0x20, "Sonda Lambda (O2)"),
+            (0x40, "Calefactor Sonda O2"),
+            (0x80, "Sistema EGR / VVT"),
+        ]
+        for bit, label in non_continuous_defs:
+            if c & bit:
+                monitors.append({"name": label, "ready": not bool(d & bit)})
+
+        incomplete_count = sum(1 for m in monitors if not m["ready"])
+        vtv_ready = (not mil_on) and (dtc_count == 0) and (incomplete_count == 0) and bool(monitors)
+        return {
+            "ok": True,
+            "mil_on": mil_on,
+            "dtc_count": dtc_count,
+            "monitors": monitors,
+            "incomplete_count": incomplete_count,
+            "vtv_ready": vtv_ready,
+            "raw": raw,
+        }
+    return {"ok": False, "mil_on": False, "dtc_count": 0, "monitors": [], "incomplete_count": 0, "vtv_ready": False, "raw": raw}

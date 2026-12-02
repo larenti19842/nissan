@@ -122,8 +122,64 @@ function setGauge(arcId, value, min, max) {
   arc.style.strokeDashoffset = totalLen - pct * totalLen;
 }
 
+let telRecording = false;
+let telLogRows = [];
+
+function recordTelemetrySample(d) {
+  if (!telRecording || !d || telLogRows.length >= 10000) return;
+  telLogRows.push({
+    timestamp: new Date().toISOString(),
+    rpm: d.rpm ?? "",
+    speed: d.speed ?? "",
+    coolant_temp: d.coolant_temp ?? "",
+    voltage: d.ecu_voltage ?? d.adapter_voltage ?? "",
+    engine_load: d.engine_load ?? "",
+    throttle_pos: d.throttle_pos ?? "",
+    maf_gs: d.maf_gs ?? "",
+    map_kpa: d.map_kpa ?? "",
+    timing_advance: d.timing_advance ?? "",
+    stft_b1: d.stft_b1 ?? "",
+    ltft_b1: d.ltft_b1 ?? "",
+    iat_temp: d.iat_temp ?? "",
+  });
+  if ($("telLogStatus")) {
+    $("telLogStatus").textContent = `Grabando: ${telLogRows.length} muestras`;
+  }
+}
+
+if ($("btnStartTelLog")) {
+  $("btnStartTelLog").addEventListener("click", () => {
+    telLogRows = [];
+    telRecording = true;
+    $("btnStartTelLog").classList.add("hidden");
+    $("btnStopTelLog").classList.remove("hidden");
+    $("telLogStatus").textContent = "Grabando: 0 muestras";
+  });
+}
+
+if ($("btnStopTelLog")) {
+  $("btnStopTelLog").addEventListener("click", () => {
+    telRecording = false;
+    $("btnStopTelLog").classList.add("hidden");
+    $("btnStartTelLog").classList.remove("hidden");
+    if (!telLogRows.length) {
+      $("telLogStatus").textContent = "Sin muestras grabadas";
+      return;
+    }
+    const headers = Object.keys(telLogRows[0]);
+    const csv = [headers.join(","), ...telLogRows.map((r) => headers.map((h) => r[h]).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `telemetria_kicks_${Date.now()}.csv`;
+    a.click();
+    $("telLogStatus").textContent = `CSV descargado (${telLogRows.length} filas)`;
+  });
+}
+
 function renderTelemetry(d) {
   if (!d) return;
+  recordTelemetrySample(d);
   $("val-rpm").textContent = d.rpm ?? "—";
   setGauge("arc-rpm", d.rpm ?? 0, 0, 7000);
 
@@ -261,6 +317,45 @@ $("btnRunAuto").addEventListener("click", async () => {
     $("btnRunAuto").textContent = "Ejecutar Diagnóstico Completo";
   }
 });
+
+if ($("btnCheckReadiness")) {
+  $("btnCheckReadiness").addEventListener("click", async () => {
+    $("btnCheckReadiness").disabled = true;
+    $("btnCheckReadiness").textContent = "Consultando 01 01...";
+    const out = $("readinessOutput");
+    try {
+      const r = await api("/api/obd/readiness");
+      out.classList.remove("hidden");
+      if (!r.ok) {
+        out.innerHTML = `<div class="srs-mon-banner active-fault">Sin respuesta válida del ECM a <code>01 01</code> (${escapeHtml(r.raw || "NO DATA")}).</div>`;
+        return;
+      }
+      const badge = r.vtv_ready
+        ? `<span class="badge ok">APTO VTV / READY</span>`
+        : `<span class="badge fault">PENDIENTE (${r.incomplete_count} incompleto(s)${r.mil_on ? " · MIL ON" : ""})</span>`;
+      const rows = (r.monitors || [])
+        .map(
+          (m) =>
+            `<tr><td>${escapeHtml(m.name)}</td><td><span class="badge ${m.ready ? "ok" : "fault"}">${m.ready ? "Completo (Ready)" : "Incompleto"}</span></td></tr>`
+        )
+        .join("");
+      out.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px;">
+          ${badge}
+          <span class="subtitle">MIL Check Engine: <b>${r.mil_on ? "ENCENDIDA" : "Apagada"}</b> · DTCs emisiones: <b>${r.dtc_count}</b> · Raw: <code>${escapeHtml(r.raw)}</code></span>
+        </div>
+        <table class="did-table">
+          <thead><tr><th>Monitor Soportado (HR16DE)</th><th>Estado</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      $("btnCheckReadiness").disabled = false;
+      $("btnCheckReadiness").textContent = "Consultar Monitores 01 01";
+    }
+  });
+}
 
 // --- Modules & OBD-II DTCs ---
 $("btnScanObd").addEventListener("click", async () => {
@@ -1243,6 +1338,32 @@ async function loadHistoryCaptureToDiff(scanId, targetInputId) {
 }
 window.loadHistoryCaptureToDiff = loadHistoryCaptureToDiff;
 
+async function renameScanHistoryItem(scanId, currentSummary) {
+  const next = prompt("Nueva etiqueta / nota para esta captura:", currentSummary || "");
+  if (next === null) return;
+  try {
+    await api(`/api/history/scans/${scanId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ summary: next }),
+    });
+    refreshScanHistory();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+window.renameScanHistoryItem = renameScanHistoryItem;
+
+async function deleteScanHistoryItem(scanId) {
+  if (!confirm(`¿Eliminar permanentemente la captura #${scanId} del historial local?`)) return;
+  try {
+    await api(`/api/history/scans/${scanId}`, { method: "DELETE" });
+    refreshScanHistory();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+window.deleteScanHistoryItem = deleteScanHistoryItem;
+
 async function refreshScanHistory() {
   const host = $("scanHistoryList");
   if (!host) return;
@@ -1255,23 +1376,25 @@ async function refreshScanHistory() {
     }
     const rows = scans
       .map((s) => {
-        const actions =
+        const diffBtns =
           s.kind === "srs_deep"
             ? `<button class="btn btn-ghost btn-sm" type="button" onclick="loadHistoryCaptureToDiff(${s.id}, 'diffHexA')">Diff A</button>
                <button class="btn btn-ghost btn-sm" type="button" onclick="loadHistoryCaptureToDiff(${s.id}, 'diffHexB')">Diff B</button>`
-            : "—";
+            : "";
+        const editBtn = `<button class="btn btn-ghost btn-sm" type="button" onclick="renameScanHistoryItem(${s.id}, ${JSON.stringify(s.summary || "").replace(/"/g, "&quot;")})">Etiquetar</button>`;
+        const delBtn = `<button class="btn btn-ghost btn-sm" type="button" onclick="deleteScanHistoryItem(${s.id})">Borrar</button>`;
         return `<tr>
           <td>#${s.id}</td>
           <td>${escapeHtml(s.created_at)}</td>
           <td><code>${escapeHtml(s.kind)}</code></td>
           <td>${escapeHtml(s.summary)}</td>
-          <td>${actions}</td>
+          <td style="white-space:nowrap;">${diffBtns} ${editBtn} ${delBtn}</td>
         </tr>`;
       })
       .join("");
     host.innerHTML = `
       <table class="did-table">
-        <thead><tr><th>ID</th><th>Fecha</th><th>Tipo</th><th>Resumen</th><th>Cargar en Diff</th></tr></thead>
+        <thead><tr><th>ID</th><th>Fecha</th><th>Tipo</th><th>Resumen</th><th>Acciones</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
   } catch (_) {}

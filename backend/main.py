@@ -34,7 +34,7 @@ from .nissan_uds import (
     probe_and_read_module,
     save_can_profile,
 )
-from .obd_protocol import OBD_PIDS, decode_pid_response, parse_obd_dtcs, parse_vin_response
+from .obd_protocol import OBD_PIDS, decode_pid_response, parse_obd_dtcs, parse_obd_readiness_0101, parse_vin_response
 from .simulator import NissanKicksSimulator
 from .srs_guard import (
     is_srs_target,
@@ -44,11 +44,13 @@ from .srs_guard import (
     validate_srs_uds_command,
 )
 from .storage import (
+    delete_scan_session,
     get_latest_modules_snapshot,
     get_scan_session,
     get_vehicle_profile,
     list_scan_sessions,
     save_scan_session,
+    update_scan_session_summary,
     update_vehicle_profile,
 )
 
@@ -96,6 +98,10 @@ class VehicleProfileUpdate(BaseModel):
     plate: Optional[str] = None
     odometer_km: Optional[int] = None
     service_notes: Optional[str] = None
+
+
+class ScanSummaryUpdate(BaseModel):
+    summary: str
 
 
 @app.get("/")
@@ -147,6 +153,22 @@ async def api_get_scan_history_item(scan_id: int):
     if not item:
         raise HTTPException(status_code=404, detail="Sesión de escaneo no encontrada")
     return item
+
+
+@app.patch("/api/history/scans/{scan_id}")
+async def api_update_scan_history_summary(scan_id: int, req: ScanSummaryUpdate):
+    updated = update_scan_session_summary(scan_id, req.summary, db_path=state.db_path)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Sesión de escaneo no encontrada")
+    return updated
+
+
+@app.delete("/api/history/scans/{scan_id}")
+async def api_delete_scan_history_item(scan_id: int):
+    deleted = delete_scan_session(scan_id, db_path=state.db_path)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Sesión de escaneo no encontrada")
+    return {"deleted": True, "id": scan_id}
 
 
 @app.post("/api/connect")
@@ -274,6 +296,27 @@ async def get_obd_dtcs():
                 "pending": [] if state.elm.is_error_response(raw_07) else parse_obd_dtcs(raw_07, "47"),
                 "permanent": [] if state.elm.is_error_response(raw_0a) else parse_obd_dtcs(raw_0a, "4A"),
             }
+        except ELM327Error as e:
+            if not state.elm.connected:
+                state.mode = "disconnected"
+            raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/obd/readiness")
+async def get_obd_readiness():
+    """Query OBD-II Mode 01 PID 01 (emission monitors readiness for VTV/RTO inspection)."""
+    if state.mode == "disconnected":
+        raise HTTPException(status_code=400, detail="Scanner no conectado")
+    if state.mode == "simulator":
+        return state.sim.get_obd_readiness()
+
+    async with state.busy_exclusive:
+        try:
+            await state.elm.reset_can_target()
+            raw = await state.elm.send_command("0101", timeout=2.5)
+            if state.elm.is_error_response(raw):
+                return {"ok": False, "mil_on": False, "dtc_count": 0, "monitors": [], "incomplete_count": 0, "vtv_ready": False, "raw": raw}
+            return parse_obd_readiness_0101(raw)
         except ELM327Error as e:
             if not state.elm.connected:
                 state.mode = "disconnected"
