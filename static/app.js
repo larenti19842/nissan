@@ -814,9 +814,21 @@ $("btnClearMil").addEventListener("click", async () => {
   }
 });
 
+if ($("chkSrsSafetyAck") && $("chkSrsSafetyAckService")) {
+  $("chkSrsSafetyAck").addEventListener("change", () => {
+    $("chkSrsSafetyAckService").checked = $("chkSrsSafetyAck").checked;
+  });
+  $("chkSrsSafetyAckService").addEventListener("change", () => {
+    $("chkSrsSafetyAck").checked = $("chkSrsSafetyAckService").checked;
+  });
+}
+
 $("btnClearSrs").addEventListener("click", async () => {
-  if (!$("chkSrsSafetyAck").checked) {
-    alert("Marca primero la casilla de confirmación de seguridad física SRS en la pestaña 'Módulos y Airbag'.");
+  const acked =
+    ($("chkSrsSafetyAck") && $("chkSrsSafetyAck").checked) ||
+    ($("chkSrsSafetyAckService") && $("chkSrsSafetyAckService").checked);
+  if (!acked) {
+    $("resClearSrs").textContent = "Marca primero la casilla de confirmación de seguridad SRS de arriba.";
     return;
   }
   if (
@@ -825,6 +837,9 @@ $("btnClearSrs").addEventListener("click", async () => {
     )
   )
     return;
+  $("btnClearSrs").disabled = true;
+  $("btnClearSrs").textContent = "Enviando 14 FF FF FF al SRS...";
+  $("resClearSrs").textContent = "Pausando telemetría y enviando 14 FF FF FF al SRS...";
   try {
     const params = new URLSearchParams({ confirm_srs_clear: "true" });
     if (srsTargetTx && srsTargetRx) {
@@ -835,6 +850,9 @@ $("btnClearSrs").addEventListener("click", async () => {
     $("resClearSrs").textContent = `${res.message}\nRespuesta cruda: ${res.raw || "—"}`;
   } catch (err) {
     $("resClearSrs").textContent = `Error: ${err.message}`;
+  } finally {
+    $("btnClearSrs").disabled = false;
+    $("btnClearSrs").textContent = "Intentar Borrar SRS / Airbag";
   }
 });
 

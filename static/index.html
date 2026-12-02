@@ -392,6 +392,10 @@
           <div class="card">
             <h3>2. Apagar Luz de Airbag / SRS (UDS <code>14 FF FF FF</code>)</h3>
             <p>Envía comando UDS <code>10 03/C0</code> + <code>14 FF FF FF</code> al módulo SRS detectado (ej. <code>752/772</code> o <code>770/778</code>). <b>Advertencia:</b> borra el Freeze Frame (<code>19 04</code>) y contadores (<code>19 06</code>); exporta la Constancia Técnica antes de borrar.</p>
+            <label class="safety-ack" style="margin:8px 0 10px;display:flex;">
+              <input type="checkbox" id="chkSrsSafetyAckService" />
+              <span>Confirmo medidas de seguridad física SRS y haber exportado la Constancia antes de borrar.</span>
+            </label>
             <button id="btnClearSrs" class="btn btn-danger">Intentar Borrar SRS / Airbag</button>
             <div id="resClearSrs" class="action-result"></div>
           </div>

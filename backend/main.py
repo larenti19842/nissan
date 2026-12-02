@@ -343,7 +343,8 @@ async def clear_nissan_module(
     if state.mode == "disconnected":
         raise HTTPException(status_code=400, detail="Scanner no conectado")
     module_id = module_id.upper()
-    if module_id == "SRS" or is_srs_target(tx, rx):
+    is_srs = module_id == "SRS" or is_srs_target(tx, rx)
+    if is_srs:
         if not confirm_srs_clear:
             log_srs_audit(
                 "api",
@@ -363,6 +364,8 @@ async def clear_nissan_module(
             log_srs_audit("api-sim", tx or "752", rx or "772", "14FFFFFF", "ALLOWED", "Borrado SRS en simulador confirmado")
         return state.sim.clear_module(module_id)
 
+    if is_srs:
+        state.telemetry_paused = True
     async with state.busy_exclusive:
         try:
             return await clear_module_dtcs_uds(
@@ -372,6 +375,9 @@ async def clear_nissan_module(
             if not state.elm.connected:
                 state.mode = "disconnected"
             raise HTTPException(status_code=502, detail=str(e))
+        finally:
+            if is_srs:
+                state.telemetry_paused = False
 
 
 @app.get("/api/nissan/srs/monitor")

@@ -59,3 +59,23 @@ def test_api_blocks_raw_console_bypass_and_unconfirmed_clear(tmp_path, monkeypat
     assert "ALLOWED_ADVANCED" in audit_file.read_text(encoding="utf-8")
 
     client.post("/api/disconnect")
+
+
+def test_clear_srs_pauses_and_restores_telemetry(monkeypatch):
+    seen_paused = []
+
+    async def fake_clear(client, module_id, tx_override=None, rx_override=None, confirm_srs_clear=False):
+        seen_paused.append(state.telemetry_paused)
+        return {"success": True, "module": module_id, "raw": "7720154", "message": "OK"}
+
+    monkeypatch.setattr(state, "mode", "wifi")
+    monkeypatch.setattr(state, "telemetry_paused", False)
+    monkeypatch.setattr("backend.main.clear_module_dtcs_uds", fake_clear)
+
+    client = TestClient(app)
+    resp = client.post("/api/nissan/modules/SRS/clear?confirm_srs_clear=true")
+    assert resp.status_code == 200
+    assert seen_paused == [True]
+    assert state.telemetry_paused is False
+
+    monkeypatch.setattr(state, "mode", "disconnected")
